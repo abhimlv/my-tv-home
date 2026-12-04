@@ -65,6 +65,13 @@ Private device details (IP, serials, accounts) live in `private/` and are not co
     test showed the warning card and "Sleep in 1 min" chip, then the TV went to standby (ADB dropped).
     Not verified: Now playing card content (YouTube and YouTube Music on this TV release their media session when
     left, so nothing was playing in the background to show).
+17. After waking: log confirms `sleep timer: standby requested (accepted=true)`; owner confirmed it woke onto TV
+    Home. Screensaver set (`screensaver_components` was `com.google.android.backdrop/.Backdrop`, now
+    `com.mytvhome/com.mytvhome.TvDream`), started via Somnambulator: photo, clock, "Mumbai 33° Overcast · AQI 86".
+    Test data removed (test photo deleted, test phone unpaired → 401), Rotate daily restored.
+    Memory (fresh start, idle 25 s): UI process 69 MB PSS (25 MB of it GPU graphics, 16 MB native heap);
+    `:homekey` (service + phone server) 9 MB PSS; MemAvailable 280 MB (294 MB in v0.1). The earlier "~21 MB"
+    figure was taken differently and is not directly comparable; trimming UI memory is a follow-up.
 
 ### Not done / limitations
 - Smart lights: owner has none.
