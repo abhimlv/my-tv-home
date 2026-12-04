@@ -92,7 +92,11 @@ class MainActivity : ComponentActivity() {
                 onPickBg = { setBackground(it) },
                 onToggleTransitions = { state.transitions = !state.transitions; state.prefs.transitions = state.transitions },
                 onToggleRotate = { state.rotateDaily = !state.rotateDaily; state.prefs.rotateDaily = state.rotateDaily },
-                onOpenAccessibility = { safeStart(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                onOpenAccessibility = {
+                    val tries = listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                        Intent(Settings.ACTION_SETTINGS))
+                    tries.firstOrNull { it.resolveActivity(packageManager) != null }?.let { safeStart(it) }
+                },
                 onOpenSettings = { safeStart(Intent(Settings.ACTION_SETTINGS)) },
                 onOpenStockHome = {
                     safeStart(Intent(Intent.ACTION_MAIN).setComponent(

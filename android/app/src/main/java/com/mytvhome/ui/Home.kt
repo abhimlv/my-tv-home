@@ -154,6 +154,11 @@ fun HomeScreen(
                         style = TextStyle(color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Medium, shadow = Soft),
                         modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
+                    if (!state.homeKeyOn && !state.arranging) {
+                        // Never fail silently: if the Home-button service is off (e.g. after a force-stop),
+                        // say so and offer the way to turn it back on.
+                        Chip("Home button is off · Fix", selected = true) { opener = chipMore; state.overlay = Overlay.More }
+                    }
                     if (state.arranging) {
                         Chip("Done", chipArrange) { state.arranging = false; state.grabbed = null }
                     } else {

@@ -178,6 +178,8 @@ fun MorePanel(
             ActionButton("Android settings", first, wide = true) { onClose(); onOpenSettings() }
             ActionButton("Open Google TV home", wide = true) { onClose(); onOpenStockHome() }
             ActionButton(if (state.homeKeyOn) "Home button opens TV Home: On" else "Home button opens TV Home: Off", wide = true) { onClose(); onOpenAccessibility() }
+            if (!state.homeKeyOn) Text("To turn it on: Settings › Device Preferences › Accessibility › TV Home – Home button › Enable",
+                color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
             ActionButton(if (showCredits) "Hide credits" else "Photo & data credits", wide = true) { showCredits = !showCredits }
             if (showCredits) {
                 Spacer(Modifier.height(8.dp))

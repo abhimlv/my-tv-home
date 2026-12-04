@@ -40,6 +40,10 @@ Private device details (IP, serials, accounts) live in `private/` and are not co
     (activity already alive, estimate only); idle after 20 s: ~21 MB PSS, 0.0 % CPU. The very first launch right
     after install, behind the screensaver, took 14 s and is not representative.
 
+12. Regression found by the owner: Home from Netflix opened Google TV. Cause: the cold-start measurements
+    used `am force-stop`, which killed the accessibility service; Android marked it crashed and disabled it.
+    Fixes: service moved to its own process, on-screen "Home button is off · Fix" chip, re-enabled.
+
 ### Not done / limitations
 - Smart lights: owner has none.
 - Weather city is a code constant; no in-app city picker.

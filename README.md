@@ -135,6 +135,11 @@ Nothing on the TV's system was disabled, removed or modified. To go fully back t
 
 If the app ever crashes on launch while the service is on, the service falls back to the stock home automatically.
 
+**Don't force-stop TV Home** (Settings → Apps → Force stop, `am force-stop`, or "memory cleaner" apps). Android
+treats a force-stopped accessibility service as crashed and turns it off until it is re-enabled; Home then opens
+Google TV again. The service runs in its own process (`:homekey`) so ordinary memory reclaim of the UI does not
+affect it, and TV Home shows a **"Home button is off · Fix"** chip whenever the service is off.
+
 ## Limitations
 
 - Default-HOME replacement is not honoured by this firmware; the accessibility service is the workaround and
