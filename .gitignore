@@ -1,0 +1,20 @@
+# private local state: device inventory, camera frames, logs, pids
+private/
+*.jpg.tmp
+# signing material
+*.jks
+*.keystore
+keystore.properties
+# env/secrets
+.env
+local.properties
+# python
+tools/.venv/
+__pycache__/
+# android/gradle
+.gradle/
+build/
+.idea/
+*.iml
+captures/
+.kotlin/

@@ -1,0 +1,153 @@
+# my-tv-home
+
+A calm, full-screen home screen for an Android TV: clock, local weather, a dock of the streaming apps
+actually installed on the TV, and bundled landscape/architecture photography with frosted-glass panels.
+Native Kotlin + Compose for TV, built for a low-end panel (32-bit ARM, ~1 GB RAM, 1280×720, Android TV 11).
+
+It is **an app plus an optional Home-button redirect**, not an OS replacement. The stock Google TV home stays
+installed, enabled and one button-hold away.
+
+## What works (verified on the real TV — see PROGRESS.md for evidence)
+
+| Feature | Notes |
+|---|---|
+| Clock & date | System timezone/locale, 12/24 h from system setting, works offline |
+| Weather | One city (Mumbai), current + 3-day forecast from Open-Meteo; cached, refreshed every 30 min while visible; shows "Offline · last updated …" honestly |
+| Dock | Apps discovered from `LEANBACK_LAUNCHER` on the device (no guessed IDs); streaming apps first; reorder / hide via **Arrange**; **All apps** shows everything incl. hidden |
+| Backgrounds | 5 bundled CC BY-SA photos (works offline), picker, optional daily rotation, transitions on/off (also off when system animations are off) |
+| Glass | Frosted panels without RenderEffect (API 31+): a 160×90 pre-blurred copy of the photo is drawn under each panel |
+| Remote | D-pad everywhere, visible two-tone focus ring, Back closes overlays and returns focus to the button that opened them, no touch needed |
+| Home button | Accessibility service: Home → TV Home; **hold Home ~1 s → Google TV home**; wake from standby and cold boot land on TV Home |
+| Lights | Not applicable (no smart lights) |
+
+Measured on the TV (release build): cold start 0.8–1.1 s; idle ~21 MB PSS, 0 % CPU.
+
+## Repository layout
+
+```
+android/            Android TV app (Gradle, Kotlin, Compose for TV)
+  app/src/main/java/com/mytvhome/
+    MainActivity.kt   state, lifecycle, weather refresh, package-change receiver
+    Apps.kt           launchable-app discovery, ordering, launching
+    Weather.kt        Open-Meteo client + WMO code labels (city list lives here)
+    Backgrounds.kt    asset loading + cheap box blur for glass panels
+    HomeKeyService.kt accessibility Home-button redirect
+    ui/               Home screen, glass modifier, overlays
+  app/src/main/assets/bg/   bundled photos + manifest.json
+tools/
+  phonecam/         temporary private phone-camera watcher (dev only)
+  tvctl.py          ADB screenshot / key helper (dev only)
+  backgrounds.py    fetch + crop freely licensed photos, write credits
+  backgrounds.json  the curated list
+docs/               credits, future architecture
+private/            git-ignored: signing key, device inventory, logs, camera frames
+```
+
+## Setup (Windows, PowerShell)
+
+Requirements: JDK 17, Python 3.12, `adb`, git. The Android SDK is installed by the new `android` CLI
+(the cmdline-tools `sdkmanager` now forwards to it):
+
+```powershell
+$sdk = "$env:LOCALAPPDATA\Android\Sdk"
+# after unzipping cmdline-tools into $sdk\cmdline-tools\latest
+& "$sdk\cmdline-tools\latest\bin\android.exe" --sdk=$sdk sdk install platforms/android-35 build-tools/35.0.0
+"sdk.dir=$($sdk -replace '\\','/')" | Set-Content android\local.properties
+```
+
+Gradle note: on this network Java timed out over IPv6, so `android/gradle.properties` sets
+`-Djava.net.preferIPv4Stack=true`. For the very first wrapper download also set
+`$env:JAVA_OPTS='-Djava.net.preferIPv4Stack=true'`.
+
+Signing: create a key once, **outside Git**, and keep it — updates must be signed with the same key.
+
+```powershell
+keytool -genkeypair -keystore private\tvhome-release.jks -alias tvhome -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=my-tv-home"
+# then private\keystore.properties:  storeFile=tvhome-release.jks / storePassword=… / keyAlias=tvhome / keyPassword=…
+```
+
+Without it the release build falls back to the debug key.
+
+## Build and install
+
+```powershell
+cd android
+.\gradlew.bat :app:assembleRelease
+adb -s <TV_IP>:5555 install -r app\build\outputs\apk\release\app-release.apk
+adb -s <TV_IP>:5555 shell am start -n com.mytvhome/.MainActivity
+```
+
+Use the release build on the TV: the debug build of Compose is several times slower on this hardware.
+
+## Make the Home button open TV Home
+
+On this firmware the stock launcher always wins the HOME intent (it declares a higher priority), even after
+choosing TV Home in the system's *Default home app* screen — tested and documented in PROGRESS.md. So TV Home
+uses an accessibility service instead:
+
+**Settings → Device Preferences → Accessibility → Services → TV Home – Home button → Enable → OK.**
+
+Android shows its generic warning for any key-filtering service. This one only acts on the Home key and on
+which app's window comes to the front (package name only; it cannot read screen content). Source:
+`HomeKeyService.kt`.
+
+Behaviour once enabled:
+- Home (short press) → TV Home
+- Home (hold ~1 s) → Google TV home
+- Wake from standby → TV Home (the stock launcher starts itself on standby; the service replaces it only if it is
+  what comes to the front after waking — an HDMI input or live TV is left alone)
+- Cold boot → TV Home once the service connects
+- Back from a streaming app's root → TV Home
+
+## Using it
+
+- **Dock**: Left/Right, OK to open. Long-press OK on a tile (if the remote supports it) or **Arrange** to move/hide.
+- **Arrange**: OK on a tile → Move (Left/Right, OK to drop) / Hide / Show. Back or **Done** to finish.
+- **Backgrounds**: pick a photo; toggle *Rotate daily* and *Transitions*.
+- **All apps**: every launchable app, including hidden ones.
+- **More**: Android settings, *Open Google TV home*, Home-button status (opens Accessibility), credits.
+
+### Change the backgrounds
+
+Edit `tools/backgrounds.json` (Commons/Wikipedia file titles with a free license), then:
+
+```powershell
+tools\.venv\Scripts\python.exe -I tools\backgrounds.py build   # writes assets/bg + docs/BACKGROUND-CREDITS.md
+```
+
+Only CC0 / public-domain / CC BY / CC BY-SA files are accepted; author and license are recorded automatically.
+Keep the set small (each 1280×720 JPEG is ~250–350 KB in the APK and ~3.7 MB decoded).
+
+### Change the weather city
+
+Edit `CITIES` in `Weather.kt` (city-level coordinates only).
+
+## Recovery and rollback
+
+Nothing on the TV's system was disabled, removed or modified. To go fully back to stock:
+
+1. **Quick escape:** hold Home ~1 s, or More → *Open Google TV home*.
+2. **Restore the normal Home button:** Settings → Device Preferences → Accessibility → TV Home – Home button → Off.
+3. **Remove the app:** Settings → Apps → TV Home → Uninstall, or `adb shell pm uninstall com.mytvhome`
+   (verified: after uninstall Home opens Google TV home).
+4. The *Default home app* setting was tested and put back to **Android TV Home**; if you ever change it, it is at
+   `adb shell am start -a android.settings.HOME_SETTINGS`.
+
+If the app ever crashes on launch while the service is on, the service falls back to the stock home automatically.
+
+## Limitations
+
+- Default-HOME replacement is not honoured by this firmware; the accessibility service is the workaround and
+  must stay enabled for the Home button to open TV Home.
+- After standby the stock launcher is started by the system; TV Home replaces it (no visible flash in the last test,
+  ~1 s in an earlier variant).
+- The weather is one city; there is no settings UI for the city yet.
+- Banners come from each app; apps without a TV banner get their icon on a plain tile.
+- The TV's own screensaver (Google Backdrop, 5 min) still runs on top of TV Home; unchanged on purpose.
+
+## Credits
+
+- Photos: Wikimedia Commons authors, see `docs/BACKGROUND-CREDITS.md` (CC BY-SA).
+- Weather: [Open-Meteo](https://open-meteo.com/) (free non-commercial API, data CC BY 4.0).
+- Concept: the TV-makeover prompt and [victaphu/glass-home-samsung-tv](https://github.com/victaphu/glass-home-samsung-tv)
+  (camera-watcher idea). No third-party source code was copied into this repository.

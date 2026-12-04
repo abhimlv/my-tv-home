@@ -1,0 +1,52 @@
+# Progress
+
+Private device details (IP, serials, accounts) live in `private/` and are not committed.
+
+## Status: Phase 1 complete (2026-12-04)
+
+### Decisions
+- **Platform:** the TV itself runs Android TV 11 (API 30) — not an HDMI box. Path: native Android TV app.
+  (The owner believed it was Android 9; `getprop` reports 11.)
+- **Stack:** Kotlin + Compose for TV (tv-material 1.0.0), R8 release build. Chosen over FLauncher (Flutter)
+  and a WebView UI for start-up time and memory on a ~1 GB, 32-bit device. No image/network libraries.
+- **Glass:** RenderEffect blur needs API 31, so panels draw a 160×90 box-blurred copy of the background.
+- **Home button:** default-HOME selection is supported by the settings UI but not honoured on Home press
+  (see below) → accessibility-service redirect, per the owner's instruction.
+- **Weather:** Open-Meteo (no key, < 10k calls/day non-commercial; we make ~48/day), city-level Mumbai.
+- **Photos:** Wikimedia Commons featured pictures via the en.wikipedia API (commons.wikimedia.org is reset by
+  this network); free licenses only, credits generated.
+- **Camera watcher:** iPhone → needs HTTPS → temporary Cloudflare quick tunnel to a 127.0.0.1-only server.
+  Single-use 10-min pairing secret in the URL fragment, HttpOnly/Secure/SameSite=Strict session, custom-header
+  CSRF check, no endpoint to read frames over the network, freshness by server epochs (no clock sync).
+
+### Verified on the real TV (camera frames and/or ADB evidence)
+1. Watcher: frame inspected, Back pressed, newer frame captured after the action showed the changed screen.
+2. Smoke-test app installed, launched (seen on camera), uninstalled; Home then returned to stock launcher.
+3. TV Home renders: clock, date, Mumbai weather + 3-day forecast, glass panels, credits, installed-app dock.
+4. D-pad: dock → chips → Backgrounds overlay → apply photo → Back returns focus to opener. Same for All apps,
+   More, Arrange (move with focus following the tile; hide/show; order persists across reinstall).
+5. Focus ring visible on white banners (two-tone ring added after a camera check showed it vanishing).
+6. Default HOME: system *Default home app* screen lists TV Home; selecting it set the HOME role to our app, but
+   a real Home press still started `com.google.android.tvlauncher` (its HOME filter priority 2 wins). Reverted
+   the role to Android TV Home and removed our HOME alias.
+7. Accessibility redirect (physical remote): Home → TV Home (from Settings and from Netflix);
+   hold Home → Google TV home; Home again → TV Home.
+8. Standby: stock launcher starts its `LAUNCH_BOOT_HELPER_EMPTY_ACTIVITY` on sleep, so the TV woke onto Google TV.
+   Fixed by arming on screen-off and redirecting when the stock launcher comes to the front after waking.
+   Final test: woke straight to TV Home, no visible flash.
+9. Full restart (`adb reboot`): service reconnects and opens TV Home; accessibility setting persists.
+10. Launch YouTube / Netflix from the dock; Back from YouTube returns to TV Home.
+11. Measurements (release, screen awake): cold start 0.82 / 0.92 / 1.07 s; hot resume reported 0 ms
+    (activity already alive, estimate only); idle after 20 s: ~21 MB PSS, 0.0 % CPU. The very first launch right
+    after install, behind the screensaver, took 14 s and is not representative.
+
+### Not done / limitations
+- Smart lights: owner has none.
+- Weather city is a code constant; no in-app city picker.
+- Remote occasionally fails to wake the TV from standby — pre-existing Bluetooth-remote behaviour, unrelated
+  to this app (owner reports it predates the project).
+- The stock screensaver still appears after 5 min idle (left unchanged).
+
+### Next actions (future)
+- Optional city picker and a second city.
+- Phone PWA / drawing pad / voice per `docs/FUTURE.md` (deferred by design).

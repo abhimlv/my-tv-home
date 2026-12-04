@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>TV camera</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 16px -apple-system, system-ui, sans-serif; background: #0b0d10; color: #e8eaed; }
+  main { padding: 16px; max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 4px 0 12px; }
+  video { width: 100%; border-radius: 12px; background: #000; aspect-ratio: 16/9; object-fit: cover; }
+  .row { display: flex; gap: 10px; margin: 14px 0; }
+  button { flex: 1; font-size: 18px; padding: 16px; border-radius: 12px; border: 0; font-weight: 600; }
+  #start { background: #2f7d4f; color: #fff; }
+  #stop { background: #8b2b2b; color: #fff; }
+  button:disabled { opacity: .35; }
+  .live { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: #555; }
+  .on .dot { background: #ff3b30; box-shadow: 0 0 10px #ff3b30; }
+  #msg { color: #9aa0a6; font-size: 14px; line-height: 1.5; }
+  .err { color: #ff8a80 !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>TV camera <span id="ind" class="live"><span class="dot"></span><span id="indt">off</span></span></h1>
+  <video id="v" playsinline muted></video>
+  <div class="row">
+    <button id="start" disabled>Start camera</button>
+    <button id="stop" disabled>Stop camera</button>
+  </div>
+  <div id="msg">Pairing…</div>
+  <p id="msg2" style="color:#9aa0a6;font-size:13px">Point the rear camera at the whole TV screen. Keep this page open and the phone unlocked; uploads pause if Safari goes to the background.</p>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const msg = (t, err) => { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; };
+  const H = { 'X-Cam': '1' };
+  let stream = null, running = false, seq = 0, epoch = 0, sharp = false, lastOk = null, wakeLock = null, timer = null;
+
+  // Pairing secret travels in the URL fragment (never sent to the server or in referrers); remove it at once.
+  const m = location.hash.match(/p=([A-Za-z0-9_\-]+)/);
+  history.replaceState(null, '', '/');
+  async function pair() {
+    if (!m) { msg('Already paired, or no pairing code. If uploads fail, ask for a new QR code.'); $('start').disabled = false; return; }
+    const r = await fetch('/pair', { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ token: m[1] }), credentials: 'same-origin' });
+    if (r.ok) { msg('Paired. Tap Start camera.'); $('start').disabled = false; }
+    else msg('Pairing failed: the code is single-use and expires after 10 minutes. Ask for a new QR code.', true);
+  }
+
+  async function wake() {
+    try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  }
+
+  async function start() {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    } catch (e) { msg('Camera permission failed: ' + e.name, true); return; }
+    $('v').srcObject = stream; await $('v').play();
+    stream.getVideoTracks()[0].addEventListener('ended', () => { stopCam('camera interrupted'); });
+    running = true; $('start').disabled = true; $('stop').disabled = false;
+    $('ind').classList.add('on'); $('indt').textContent = 'LIVE';
+    await wake();
+    loop();
+  }
+
+  async function loop() {
+    if (!running) return;
+    if (document.visibilityState !== 'visible') { timer = setTimeout(loop, 1000); return; }
+    const v = $('v');
+    if (v.videoWidth) {
+      const w = sharp ? Math.min(1920, v.videoWidth) : Math.min(960, v.videoWidth);
+      const h = Math.round(w * v.videoHeight / v.videoWidth);
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const epochAtCapture = epoch;            // epoch known *before* this capture
+      c.getContext('2d').drawImage(v, 0, 0, w, h);
+      const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', sharp ? 0.85 : 0.6));
+      try {                                     // only one upload in flight: we await it
+        const r = await fetch('/frame', { method: 'POST', credentials: 'same-origin', body: blob,
+          headers: { ...H, 'Content-Type': 'image/jpeg', 'X-Seq': String(++seq), 'X-Epoch-At-Capture': String(epochAtCapture), 'X-Width': String(w) } });
+        if (r.status === 401) { stopCam('session ended'); return; }
+        if (r.ok) { const j = await r.json(); epoch = j.epoch; sharp = j.sharp; lastOk = new Date(); msg(`Last upload ${lastOk.toLocaleTimeString()} · frame #${seq} · ${w}px${sharp ? ' (sharp)' : ''}`); }
+        else msg('Upload rejected: ' + r.status, true);
+      } catch (e) { msg('Upload failed (network). Retrying…', true); }
+    }
+    timer = setTimeout(loop, 3000);
+  }
+
+  async function stopCam(reason) {
+    running = false; clearTimeout(timer);
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null; $('v').srcObject = null;
+    $('ind').classList.remove('on'); $('indt').textContent = 'off';
+    $('start').disabled = true; $('stop').disabled = true;
+    try { wakeLock && wakeLock.release(); } catch (e) {}
+    try { await fetch('/stop', { method: 'POST', headers: H, credentials: 'same-origin' }); } catch (e) {}
+    msg('Camera stopped (' + reason + '). Session revoked; you can close this page.');
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    const vis = document.visibilityState === 'visible';
+    if (running) {
+      fetch('/heartbeat', { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ state: vis ? 'visible' : 'hidden' }) }).catch(() => {});
+      if (vis) wake();
+    }
+  });
+  $('start').onclick = start;
+  $('stop').onclick = () => stopCam('stopped on phone');
+  pair();
+})();
+</script>
+</body>
+</html>
