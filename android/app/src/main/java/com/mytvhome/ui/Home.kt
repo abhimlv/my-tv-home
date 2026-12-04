@@ -96,7 +96,8 @@ interface HomeActions {
     fun openSettings()
     fun openStockHome()
     fun openNotificationAccess()
-    fun cycleSleep()
+    fun setSleep(minutes: Int)
+    fun openGoogleTvSettings()
     fun mediaPlayPause()
     fun mediaNext()
     fun mediaOpen()
@@ -104,6 +105,8 @@ interface HomeActions {
     fun stopPairing()
     fun forgetPhones()
     fun refreshPhones()
+    fun freeMemory()
+    fun toggleAutoClean()
 }
 
 @Composable

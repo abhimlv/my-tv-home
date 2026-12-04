@@ -63,6 +63,10 @@ class HomeState(val prefs: Prefs) {
     var sleepPreset by mutableIntStateOf(0)
     var phoneUrl by mutableStateOf<String?>(null)
     var phones by mutableStateOf<List<Pairing.Phone>>(emptyList())
+    var memAvailable by mutableIntStateOf(0)
+    var memLast by mutableStateOf<String?>(null)
+    var memBusy by mutableStateOf(false)
+    var autoClean by mutableStateOf(true)
 
     val ordered: List<TvApp> get() = Apps.ordered(apps, order, { it.pkg }, { it.label })
     val visible: List<TvApp> get() = ordered.filter { it.pkg !in hidden }
@@ -140,6 +144,17 @@ class MainActivity : ComponentActivity(), HomeActions {
     override fun onStart() {
         super.onStart()
         startMedia()
+        if (state.bg == null && state.bgList.isNotEmpty()) pickInitialBackground()   // released under memory pressure
+    }
+
+    /** In the background and Android is short of memory: give back the full-size photo (reloaded on return). */
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            bgGeneration++                                         // cancel any load in flight
+            state.bg = null
+        }
     }
 
     override fun onResume() {
@@ -195,9 +210,11 @@ class MainActivity : ComponentActivity(), HomeActions {
 
     /** Re-read state the :homekey process may have changed. Cheap: a few small files. */
     private fun syncShared() {
+        state.memBusy = false
         state.sleepAt = Store.sleepAt(this)
         if (state.sleepAt == 0L) state.sleepPreset = 0
         state.phones = Pairing.phones(this)
+        refreshMemory()
         lifecycleScope.launch {
             val request = withContext(Dispatchers.IO) { Store.takeBgRequest(this@MainActivity) }
             val list = withContext(Dispatchers.IO) { Backgrounds.list(this@MainActivity) }
@@ -294,14 +311,15 @@ class MainActivity : ComponentActivity(), HomeActions {
     override fun openSettings() = safeStart(Intent(Settings.ACTION_SETTINGS))
     override fun openStockHome() = safeStart(Intent(Intent.ACTION_MAIN).setComponent(
         ComponentName("com.google.android.tvlauncher", "com.google.android.tvlauncher.MainActivity")))
+    override fun openGoogleTvSettings() = safeStart(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        android.net.Uri.fromParts("package", HomeKeyService.STOCK_PKG, null)))
     override fun openNotificationAccess() {
         listOf(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), Intent(Settings.ACTION_SETTINGS))
             .firstOrNull { it.resolveActivity(packageManager) != null }?.let { safeStart(it) }
     }
 
-    override fun cycleSleep() {
-        val presets = listOf(0, 15, 30, 60, 90)
-        val next = presets[(presets.indexOf(state.sleepPreset).coerceAtLeast(0) + 1) % presets.size]
+    override fun setSleep(minutes: Int) {
+        val next = minutes
         state.sleepPreset = next
         state.sleepAt = if (next == 0) 0L else System.currentTimeMillis() + next * 60_000L     // optimistic
         Store.send(this, Store.ACTION_SLEEP) { putExtra(Store.EXTRA_MINUTES, next) }
@@ -319,6 +337,31 @@ class MainActivity : ComponentActivity(), HomeActions {
     override fun stopPairing() { Pairing.clearCode(this); state.phoneUrl = null }
     override fun forgetPhones() { Pairing.forgetAll(this); state.phones = emptyList(); startPairing() }
     override fun refreshPhones() { state.phones = Pairing.phones(this) }
+
+    /** "freed 3 MB (now), 2:15 PM" — or why it could not run. */
+    private fun refreshMemory() {
+        state.autoClean = MemoryCleaner.autoEnabled(this)
+        state.memLast = MemoryCleaner.last(this)?.let { l ->
+            val t = java.time.Instant.ofEpochMilli(l.at).atZone(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofPattern(if (android.text.format.DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm a"))
+            if (l.freedMb >= 0) "freed ${l.freedMb} MB (${l.why}), $t"
+            else if (com.mytvhome.adb.ShellBridge.state(this) == "unavailable") "turn on Network debugging" else "allow debugging on the TV"
+        }
+        lifecycleScope.launch { state.memAvailable = withContext(Dispatchers.IO) { MemoryCleaner.availableMb(this@MainActivity) } }
+    }
+
+    /** Done by the Home-button service (it owns the debugging connection). From TV Home, every app is closed. */
+    override fun freeMemory() {
+        if (state.memBusy) return
+        state.memBusy = true
+        Store.send(this, Store.ACTION_CLEAN_NOW)
+        lifecycleScope.launch { delay(90_000); state.memBusy = false }   // safety net if no reply
+    }
+
+    override fun toggleAutoClean() {
+        state.autoClean = !state.autoClean
+        MemoryCleaner.setAuto(this, state.autoClean)
+    }
 
     private fun systemAnimationsOn(): Boolean =
         Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f

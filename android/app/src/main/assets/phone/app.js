@@ -91,6 +91,9 @@ function render() {
     if (np.art && lastArt !== np.rev) { lastArt = np.rev; blobs.delete('art?'); img($('#np-art'), 'art'); }
     if (!np.art) $('#np-art').removeAttribute('src');
   }
+  const warn = { unavailable: 'Arrow keys need Network debugging on the TV (Developer options).',
+    not_allowed: 'Allow debugging on the TV (a prompt appears) to use arrow keys.' }[s.dpad];
+  $('#dpad-warn').textContent = warn || ''; $('#dpad-warn').classList.toggle('hidden', !warn);
   // sleep
   const left = s.sleepAt > 0 ? Math.max(0, Math.round((s.sleepAt - s.now) / 60000)) : 0;
   $$('#sleep button').forEach((b) => b.classList.toggle('on', left === 0 ? b.dataset.m === '0' : false));
@@ -187,6 +190,17 @@ function start() {
 function init() {
   $$('nav button').forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
   $$('[data-key]').forEach((b) => (b.onclick = () => act(() => api('key', { json: { k: b.dataset.key } }))));
+  // D-pad: tap = one press; hold (not OK) = repeat, like the remote.
+  $$('[data-dpad]').forEach((b) => {
+    let t1 = 0, t2 = 0;
+    const send = () => api('dpad', { json: { k: b.dataset.dpad } }).catch((e) => toast(e.message, 3000));
+    const stop = () => { clearTimeout(t1); clearInterval(t2); };
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); send();
+      if (b.dataset.dpad !== 'ok') t1 = setTimeout(() => { t2 = setInterval(send, 140); }, 450);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => b.addEventListener(ev, stop));
+  });
   $('#np-play').onclick = () => act(() => api('key', { json: { k: 'playpause' } }));
   $('#np-next').onclick = () => act(() => api('key', { json: { k: 'next' } }));
   $$('#sleep button').forEach((b) => (b.onclick = () => act(() => api('sleep', { json: { m: +b.dataset.m } }),

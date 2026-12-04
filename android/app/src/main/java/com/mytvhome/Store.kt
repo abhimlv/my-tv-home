@@ -15,6 +15,8 @@ object Store {
     /** UI -> service: set the sleep timer. Extra [EXTRA_MINUTES] (0 = off). */
     const val ACTION_SLEEP = "com.mytvhome.SET_SLEEP"
     const val EXTRA_MINUTES = "minutes"
+    /** UI -> service: close background apps now (the user is on TV Home). */
+    const val ACTION_CLEAN_NOW = "com.mytvhome.CLEAN_NOW"
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "shared").apply { mkdirs() }
 

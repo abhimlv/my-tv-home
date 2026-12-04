@@ -72,6 +72,15 @@ Private device details (IP, serials, accounts) live in `private/` and are not co
     Memory (fresh start, idle 25 s): UI process 69 MB PSS (25 MB of it GPU graphics, 16 MB native heap);
     `:homekey` (service + phone server) 9 MB PSS; MemAvailable 280 MB (294 MB in v0.1). The earlier "~21 MB"
     figure was taken differently and is not directly comparable; trimming UI memory is a follow-up.
+18. Memory + phone D-pad (owner approved debugging access; More menu made minimal, toggles open On/Off dialogs).
+    Memory breakdown at "critical": kernel+drivers ~230 MB, Android ~250 MB, Google services ~170 MB, Netflix as
+    previous app 121 MB, TV Home ~84 MB. `killBackgroundProcesses` fails on this firmware for every package
+    ("Invalid packageName", also with QUERY_ALL_PACKAGES) while shell `am kill` works -> TV Home uses its own ADB
+    key over 127.0.0.1:5555. Verified: Allow prompt shown and accepted; Free up memory 294 -> 426 MB; phone Right x2
+    moved dock focus (~170 ms round trip); auto-clean at screensaver inside YouTube kept YouTube, closed Netflix
+    (+73 MB); on TV Home closed both (+125 MB). TV Home in background: ~51 MB PSS, graphics released; the full-size
+    photo is now also released on memory pressure. Disabled "Android TV Core Services"
+    (com.google.android.tvrecommendations), which crashed 4x after Google TV home was disabled.
 
 ### Not done / limitations
 - Smart lights: owner has none.

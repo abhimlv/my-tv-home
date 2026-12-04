@@ -26,6 +26,8 @@ the stock *Android TV Home* launcher so TV Home is the real system Home; re-enab
 | Sleep timer | More › Sleep timer (15/30/60/90 min) or from the phone; warning card 1 min before over any app; any button cancels; standby via the accessibility "lock screen" action |
 | Bedtime | 22:00–06:00 the home screen and screensaver are dimmed (Backgrounds › Bedtime dim) |
 | Phone remote | LAN-only web page served by the TV: open apps/inputs, Back/Home, volume, play/pause, sleep timer, messages on the TV, family photos (show now / set as background / delete). Paired by QR code |
+| Memory | More › *Free up memory* closes background apps (shows MB available / freed). *Auto-clean* at standby & screensaver: on TV Home closes all background apps; inside an app keeps that app and closes the rest |
+| Phone D-pad | Arrows / OK on the phone page (hold to repeat), via TV Home's debugging access; typing via Google's *Google TV* app |
 | Lights | Not applicable (no smart lights) |
 
 Measured on the TV (release build): cold start 0.8–1.1 s; idle ~21 MB PSS, 0 % CPU.
@@ -145,9 +147,29 @@ updates are kept. HOME then resolves to `com.mytvhome/.MainActivity` (HOME role 
   be an IP (DNS-rebinding guard), a custom `X-TVHome` header on every API call (cross-site requests can't send it
   without a CORS pre-flight, which is never granted), and a strict CSP on the page. Bodies are size-limited.
 - It is plain HTTP on the LAN (no TLS): someone already on your Wi-Fi could observe traffic. Do not port-forward 8642.
-- Typing into other apps and D-pad control are not offered: they need far broader accessibility rights. Google's
-  *Google TV* phone app already does both with this TV.
+- Arrow keys / OK go through TV Home's debugging access (below); the server only maps fixed names
+  (up/down/left/right/ok/back/home) to key codes. Typing: Google's *Google TV* phone app (works with Google TV
+  home disabled; it uses the separate Android TV Remote Service).
 - Photos are re-encoded on the TV to 1280×720 (no EXIF/location), max 30, stored only in the app's private storage.
+
+## TV debugging access (memory clean + phone arrow keys)
+
+This TV rejects Android's app-level "close background apps" call for every package (logged as
+`Invalid packageName`, also with `QUERY_ALL_PACKAGES`), while the same call from the debugging shell works, and
+normal apps cannot press keys in other apps. So, with the owner's approval, TV Home's background service
+(`:homekey`) connects to the TV's own debugging port (`127.0.0.1:5555`) with its own RSA key:
+
+- First use shows **Allow USB debugging?** on the TV (tick *Always allow*). The key lives in TV Home's private storage.
+- Only two things are sent: `cmd activity kill --user 0 <app>` for user-launchable apps (never TV Home, voice
+  search, the remote service, `com.android.*`, `com.mediatek.*`) followed by `cmd activity kill-all` (idle cached
+  processes); and a small key helper (`app_process` running `KeyInjector` from TV Home's APK) that accepts only
+  remote keys (arrows, OK, Back, Home, play/pause).
+- Requires Developer options › **Network debugging** to stay on (it already was). Android 11 forgets debugging
+  approvals unused for 7 days; the prompt then appears again on next use.
+- Revoke: Developer options › **Revoke USB debugging authorisations** (also removes the laptop's).
+
+Measured: *Free up memory* 294 → 426 MB available (Netflix closed). Auto-clean inside YouTube with Netflix in the
+background: YouTube kept, Netflix closed, +73 MB. Auto-clean on TV Home: Netflix and YouTube closed, +125 MB.
 
 ## Recovery and rollback
 
@@ -160,6 +182,10 @@ To go fully back to stock:
 2. **Restore the normal Home button:** Settings → Device Preferences → Accessibility → TV Home – Home button → Off.
 3. **Remove the app:** Settings → Apps → TV Home → Uninstall, or `adb shell pm uninstall com.mytvhome`
    (verified: after uninstall Home opens Google TV home).
+- **Android TV Core Services** (`com.google.android.tvrecommendations`, builds Google TV home's recommendation rows;
+  disabled at the owner's request after it crashed repeatedly with Google TV home off): Settings › Apps › See all
+  apps › Show system apps › Android TV Core Services › Enable, or `adb shell pm enable com.google.android.tvrecommendations`.
+  Re-enable it together with Google TV home.
 - **Screensaver:** Settings › Device Preferences › Screen saver › choose *Backdrop* again (it was
   `com.google.android.backdrop/.Backdrop`).
 - **Notification access:** Settings › Apps › Special app access › Notification access › TV Home › Off.

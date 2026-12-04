@@ -37,6 +37,8 @@ interface TvControl {
     fun sleepAt(): Long
     fun showMessage(from: String, text: String)
     fun showPhoto(id: String)
+    /** Remote key via the TV's debugging connection (arrows, OK, Back, Home). */
+    fun pressKey(code: Int)
 }
 
 /**
@@ -175,6 +177,7 @@ class PhoneServer(private val ctx: Context, private val tv: TvControl) {
             "/api/thumb" -> thumb(r.query["id"].orEmpty())
             "/api/launch" -> { post(); launch(r.json().optString("k")) }
             "/api/key" -> { post(); key(r.json().optString("k")) }
+            "/api/dpad" -> { post(); tv.pressKey(DPAD[r.json().optString("k")] ?: throw HttpError(400, "Unknown key")); ok() }
             "/api/sleep" -> { post(); tv.setSleep(r.json().optInt("m", 0).coerceIn(0, 240)); ok() }
             "/api/message" -> { post(); message(phone.name, r.json().optString("t")) }
             "/api/photo" -> { post(); photo(r, phone.name) }
@@ -233,7 +236,8 @@ class PhoneServer(private val ctx: Context, private val tv: TvControl) {
             .put("media", media)
             .put("sleepAt", tv.sleepAt()).put("now", System.currentTimeMillis())
             .put("bgs", bgs).put("bg", prefs.background).put("rotate", prefs.rotateDaily)
-            .put("maxPhotos", Photos.MAX))
+            .put("maxPhotos", Photos.MAX)
+            .put("dpad", com.mytvhome.adb.ShellBridge.state(ctx) ?: "unknown"))
     }
 
     private fun cacheFile(dir: String, key: String, ext: String): File {
@@ -323,5 +327,8 @@ class PhoneServer(private val ctx: Context, private val tv: TvControl) {
         return ok()
     }
 
-    companion object { private const val TAG = "TvHomePhone" }
+    companion object {
+        private const val TAG = "TvHomePhone"
+        private val DPAD = mapOf("up" to 19, "down" to 20, "left" to 21, "right" to 22, "ok" to 23, "back" to 4, "home" to 3)
+    }
 }

@@ -48,12 +48,14 @@ class HomeKeyService : AccessibilityService(), TvControl {
     private val overlay by lazy { TvOverlay(this) }
     private val sleep by lazy { SleepTimer(this, overlay) }
     private val server by lazy { PhoneServer(this, this) }
+    private val shell by lazy { com.mytvhome.adb.ShellBridge(this) }
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_SCREEN_OFF -> { armed = true; redirectUntil = 0L; sleep.clear(); overlay.hide() }
+                Intent.ACTION_SCREEN_OFF -> { armed = true; redirectUntil = 0L; sleep.clear(); overlay.hide(); autoClean("standby") }
                 Intent.ACTION_SCREEN_ON -> if (armed) redirectUntil = SystemClock.uptimeMillis() + WAKE_WINDOW_MS
+                Intent.ACTION_DREAMING_STARTED -> autoClean("screensaver")
             }
         }
     }
@@ -61,7 +63,10 @@ class HomeKeyService : AccessibilityService(), TvControl {
     /** Requests from TV Home's UI process (same app only). */
     private val appReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            if (i.action == Store.ACTION_SLEEP) sleep.set(i.getIntExtra(Store.EXTRA_MINUTES, 0))
+            when (i.action) {
+                Store.ACTION_SLEEP -> sleep.set(i.getIntExtra(Store.EXTRA_MINUTES, 0))
+                Store.ACTION_CLEAN_NOW -> runClean(emptySet(), "now")
+            }
         }
     }
 
@@ -69,9 +74,10 @@ class HomeKeyService : AccessibilityService(), TvControl {
         super.onServiceConnected()
         Log.i(TAG, "connected")
         registerReceiver(screenReceiver, IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_DREAMING_STARTED)
         })
-        ContextCompat.registerReceiver(this, appReceiver, IntentFilter(Store.ACTION_SLEEP), ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(this, appReceiver, IntentFilter().apply { addAction(Store.ACTION_SLEEP); addAction(Store.ACTION_CLEAN_NOW) },
+            ContextCompat.RECEIVER_NOT_EXPORTED)
         sleep.restore()
         server.start()
         // After a cold boot the system shows its own HOME first; switch to ours once.
@@ -86,6 +92,7 @@ class HomeKeyService : AccessibilityService(), TvControl {
         runCatching { unregisterReceiver(screenReceiver) }
         runCatching { unregisterReceiver(appReceiver) }
         server.stop()
+        shell.stop()
         overlay.hide()
         super.onDestroy()
     }
@@ -156,6 +163,7 @@ class HomeKeyService : AccessibilityService(), TvControl {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        event.packageName?.toString()?.let { trackForeground(it, event.className?.toString().orEmpty()) }
         if (event.packageName?.toString() != STOCK_PKG) return
         // Safety net: if the system still opened the stock home right after a short Home press
         // (e.g. the device was too busy to honour the key claim in time), switch back once.
@@ -172,6 +180,56 @@ class HomeKeyService : AccessibilityService(), TvControl {
     }
     override fun onInterrupt() {}
 
+    // ---- Auto memory clean ----
+
+    /** The app the user is in: a package name, [FG_TV_HOME], or null (unknown, e.g. just booted). */
+    @Volatile private var foreground: String? = null
+    @Volatile private var lastCleanAt = 0L
+
+    /**
+     * Remember which app is really in front. Overlays that sit on top of an app (screensavers, keyboard,
+     * voice search, system dialogs, TV Home's own cards) do not count, so "the app before the screensaver"
+     * stays correct.
+     */
+    private fun trackForeground(pkg: String, cls: String) {
+        when {
+            pkg == packageName -> if (cls.endsWith(".MainActivity")) foreground = FG_TV_HOME   // dream / photo / cards: ignore
+            pkg in FG_IGNORE || pkg in dreamPackages() -> {}
+            cls.contains("InputMethod") || pkg.contains("inputmethod") || pkg.contains("keyboard") -> {}
+            else -> foreground = pkg
+        }
+    }
+
+    private fun dreamPackages(): Set<String> = runCatching {
+        android.provider.Settings.Secure.getString(contentResolver, "screensaver_components").orEmpty()
+            .split(',').mapNotNull { ComponentName.unflattenFromString(it)?.packageName }.toSet()
+    }.getOrDefault(emptySet())
+
+    /**
+     * On standby / screensaver: if the user was on TV Home, close every background app; if they were inside an
+     * app, keep that one and close the rest. At most once every 3 minutes (standby often follows the screensaver).
+     */
+    private fun autoClean(why: String) {
+        if (!MemoryCleaner.autoEnabled(this)) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastCleanAt < 3 * 60_000L) return
+        lastCleanAt = now
+        val fg = foreground
+        runClean(if (fg == null || fg == FG_TV_HOME) emptySet() else setOf(fg), why)
+    }
+
+    private fun runClean(keep: Set<String>, why: String) {
+        Thread {
+            val wl = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tvhome:clean").apply { acquire(20_000) }
+            try {
+                val r = MemoryCleaner.clean(this, shell, keep)
+                MemoryCleaner.saveLast(this, r, why)
+                Log.i(TAG, "clean ($why): kept ${keep.ifEmpty { setOf("nothing") }}, freed ${r.freedMb} MB, ok=${r.ok}")
+            } catch (e: Exception) { Log.w(TAG, "clean failed", e) }
+            finally { if (wl.isHeld) wl.release(); Store.send(this, Store.ACTION_CHANGED) }
+        }.start()
+    }
+
     /** Standby, the same way the system's "lock screen" accessibility action does it. */
     fun goToSleep() {
         val ok = performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
@@ -186,6 +244,7 @@ class HomeKeyService : AccessibilityService(), TvControl {
     override fun showMessage(from: String, text: String) {
         overlay.show(TvOverlay.Kind.Message, "Message from $from", text, 15_000)
     }
+    override fun pressKey(code: Int) = shell.key(code)
     override fun showPhoto(id: String) {
         main.post {
             runCatching {
@@ -203,5 +262,8 @@ class HomeKeyService : AccessibilityService(), TvControl {
         private const val RECOVER_WINDOW_MS = 2_000L
         private val DISMISS_KEYS = setOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)
         const val STOCK_PKG = "com.google.android.tvlauncher"
+        private const val FG_TV_HOME = "<tv-home>"
+        private val FG_IGNORE = setOf("android", "com.android.systemui", "com.google.android.katniss",
+            "com.google.android.backdrop", STOCK_PKG, "com.google.android.tv.remote.service")
     }
 }

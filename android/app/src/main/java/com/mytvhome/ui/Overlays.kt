@@ -178,49 +178,90 @@ fun AppActions(state: HomeState, onClose: () -> Unit) {
     }
 }
 
+private enum class MoreDialog { None, AutoClean, Sleep, NowPlaying, HomeButton, GoogleTv }
+
 @Composable
 fun MorePanel(state: HomeState, actions: HomeActions, sleepLeftMin: Int, openPhone: () -> Unit, onClose: () -> Unit) {
     val first = remember { FocusRequester() }
+    val rows = remember { MoreDialog.entries.associateWith { FocusRequester() } }
+    var dialog by remember { mutableStateOf(MoreDialog.None) }
+    var lastDialog by remember { mutableStateOf(MoreDialog.None) }
     var showCredits by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(30); runCatching { first.requestFocus() } }
-    val note = TextStyle(color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+    LaunchedEffect(dialog) { if (dialog == MoreDialog.None && lastDialog != MoreDialog.None) { delay(30); runCatching { rows[lastDialog]!!.requestFocus() } } }
+    fun open(d: MoreDialog) { lastDialog = d; dialog = d }
+    fun onOff(b: Boolean) = if (b) "On" else "Off"
+    val svc = state.homeKeyOn
+
     Scrim(onClose, Alignment.CenterEnd) {
-        Column(Modifier.padding(end = 48.dp, top = 18.dp, bottom = 18.dp).width(440.dp).glass(darken = 0.4f)
+        Column(Modifier.padding(end = 48.dp, top = 18.dp, bottom = 18.dp).width(420.dp).glass(darken = 0.4f)
             .verticalScroll(rememberScrollState()).padding(24.dp)) {
             Title("More")
             Spacer(Modifier.height(14.dp))
-            if (state.homeKeyOn) {
+            if (svc) {
                 ActionButton("Phone remote & family photos", first, wide = true) { actions.startPairing(); openPhone() }
-                val sleepLabel = if (sleepLeftMin > 0) "Sleep timer: ${state.sleepPreset.takeIf { it > 0 }?.let { "$it min · " } ?: ""}$sleepLeftMin min left"
-                    else "Sleep timer: Off"
-                ActionButton(sleepLabel, wide = true) { actions.cycleSleep() }
-                Text("Press again for 15 › 30 › 60 › 90 min › Off. A warning appears 1 minute before; any button cancels.",
-                    style = note, modifier = Modifier.padding(bottom = 10.dp))
-            } else {
-                Text("Phone remote and the sleep timer need the Home-button service (below).", style = note,
-                    modifier = Modifier.padding(bottom = 10.dp))
+                ActionButton(if (state.memBusy) "Freeing memory…" else "Free up memory", wide = true) { actions.freeMemory() }
+                Text("${state.memAvailable} MB memory available" + (state.memLast?.let { " · $it" } ?: ""),
+                    color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
+                ActionButton("Auto-clean: ${onOff(state.autoClean)}", rows[MoreDialog.AutoClean], wide = true) { open(MoreDialog.AutoClean) }
+                ActionButton("Sleep timer: " + if (sleepLeftMin > 0) "$sleepLeftMin min left" else "Off", rows[MoreDialog.Sleep], wide = true) { open(MoreDialog.Sleep) }
             }
-            ActionButton(if (state.mediaAccess) "Now playing card: On" else "Now playing card: Off — allow access",
-                if (state.homeKeyOn) null else first, wide = true) { onClose(); actions.openNotificationAccess() }
-            if (!state.mediaAccess) Text("Allow TV Home under Notification access. It only uses this to see what is playing; " +
-                "it does not read notifications.", style = note, modifier = Modifier.padding(bottom = 10.dp))
+            ActionButton("Now playing: ${onOff(state.mediaAccess)}", rows[MoreDialog.NowPlaying].takeIf { svc } ?: first, wide = true) { open(MoreDialog.NowPlaying) }
+            ActionButton("Home button: ${onOff(svc)}", rows[MoreDialog.HomeButton], wide = true) { open(MoreDialog.HomeButton) }
+            ActionButton("Google TV home: ${onOff(state.stockHomeEnabled)}", rows[MoreDialog.GoogleTv], wide = true) { open(MoreDialog.GoogleTv) }
             ActionButton("Android settings", wide = true) { onClose(); actions.openSettings() }
-            if (state.stockHomeEnabled) {
-                ActionButton("Open Google TV home", wide = true) { onClose(); actions.openStockHome() }
-            } else {
-                Text("Google TV home is disabled; TV Home is the Home app. To restore it: Settings › Apps › See all apps › " +
-                    "Show system apps › Android TV Home › Enable.", style = note, modifier = Modifier.padding(bottom = 10.dp))
-            }
-            ActionButton(if (state.homeKeyOn) "Home-button service: On" else "Home-button service: Off", wide = true) { onClose(); actions.openAccessibility() }
-            if (!state.homeKeyOn) Text("To turn it on: Settings › Device Preferences › Accessibility › TV Home – Home button › Enable",
-                style = note, modifier = Modifier.padding(bottom = 10.dp))
-            ActionButton(if (showCredits) "Hide credits" else "Photo & data credits", wide = true) { showCredits = !showCredits }
+            ActionButton(if (showCredits) "Hide credits" else "Credits", wide = true) { showCredits = !showCredits }
             if (showCredits) {
                 val small = TextStyle(color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
                 state.bgList.filter { !it.user }.forEach { Text("${it.name} — ${it.credit} (Wikimedia Commons)", style = small) }
-                Text("Weather: Open-Meteo.com (CC BY 4.0). Air quality: Open-Meteo / Copernicus Atmosphere Monitoring Service; " +
-                    "AQI is an estimate on India's national scale from PM2.5 and PM10.", style = small, modifier = Modifier.padding(top = 4.dp))
-                Text("QR codes: ZXing (Apache 2.0).", style = small)
+                Text("Weather: Open-Meteo.com (CC BY 4.0). Air quality: Open-Meteo / Copernicus (CAMS); AQI estimated on " +
+                    "India's scale from PM2.5 and PM10. QR codes: ZXing (Apache 2.0).", style = small, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+
+        val close = { dialog = MoreDialog.None }
+        when (dialog) {
+            MoreDialog.AutoClean -> OptionDialog("Auto-clean",
+                "When the TV goes to standby or the screensaver starts, background apps are closed to free memory. " +
+                    "On TV Home: all of them. Inside an app: that app is kept, the rest are closed.",
+                listOf("On", "Off"), if (state.autoClean) 0 else 1, close) { i -> if ((i == 0) != state.autoClean) actions.toggleAutoClean() }
+            MoreDialog.Sleep -> {
+                val opts = listOf(0, 15, 30, 60, 90)
+                OptionDialog("Sleep timer",
+                    "The TV goes to standby after this time. A card warns one minute before; any button cancels it.",
+                    opts.map { if (it == 0) "Off" else "$it minutes" },
+                    if (sleepLeftMin > 0) opts.indexOf(state.sleepPreset).coerceAtLeast(0) else 0, close) { i -> actions.setSleep(opts[i]) }
+            }
+            MoreDialog.NowPlaying -> OptionDialog("Now playing",
+                "Shows what a music app is playing under the clock, with play/pause. Android calls this permission " +
+                    "Notification access; TV Home never reads your notifications. Changing it opens Settings.",
+                listOf("On", "Off"), if (state.mediaAccess) 0 else 1, close) { i -> if ((i == 0) != state.mediaAccess) { onClose(); actions.openNotificationAccess() } }
+            MoreDialog.HomeButton -> OptionDialog("Home button",
+                "Makes the remote's Home button open TV Home and runs the sleep timer, phone remote and memory clean. " +
+                    "Changing it opens Accessibility settings.",
+                listOf("On", "Off"), if (svc) 0 else 1, close) { i -> if ((i == 0) != svc) { onClose(); actions.openAccessibility() } }
+            MoreDialog.GoogleTv -> OptionDialog("Google TV home",
+                if (state.stockHomeEnabled) "Google's home screen is enabled. Turning it off makes TV Home the TV's only Home screen."
+                else "Google's home screen is turned off, so TV Home is the TV's Home screen. Turning it on opens its app page; choose Enable.",
+                listOf("On", "Off"), if (state.stockHomeEnabled) 0 else 1, close) { i -> if ((i == 0) != state.stockHomeEnabled) { onClose(); actions.openGoogleTvSettings() } }
+            MoreDialog.None -> {}
+        }
+    }
+}
+
+/** A setting with a few choices: short explanation + one button per choice (current one ticked). */
+@Composable
+private fun OptionDialog(title: String, info: String, options: List<String>, selected: Int, onClose: () -> Unit, onPick: (Int) -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(30); runCatching { focus.requestFocus() } }
+    Scrim(onClose, Alignment.Center, dim = 0.5f) {
+        Column(Modifier.width(460.dp).glass(darken = 0.5f).padding(24.dp)) {
+            Title(title)
+            Text(info, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
+            options.forEachIndexed { i, label ->
+                ActionButton((if (i == selected) "✓  " else "     ") + label, if (i == selected) focus else null, wide = true) {
+                    onPick(i); onClose()
+                }
             }
         }
     }

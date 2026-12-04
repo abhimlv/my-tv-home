@@ -56,3 +56,10 @@ nav button.on { color:var(--accent); font-weight:600; }
 .sheet-name { color:var(--dim); font-size:14px; }
 .toast { position:fixed; left:50%; bottom:calc(90px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:#000d; color:#fff;
   padding:10px 16px; border-radius:20px; font-size:14px; z-index:9; max-width:90vw; text-align:center; }
+button { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.center-t { text-align: center; }
+.dpad { display:grid; grid-template-columns: repeat(3, 76px); grid-template-rows: repeat(3, 76px); gap:8px;
+  justify-content:center; margin:18px auto 6px; }
+.dpad .d { font-size:22px; border-radius:20px; padding:0; }
+.dpad .up { grid-area: 1 / 2; } .dpad .left { grid-area: 2 / 1; } .dpad .ok { grid-area: 2 / 2; border-radius:50%; font-weight:700; background:#ffffff26; }
+.dpad .right { grid-area: 2 / 3; } .dpad .down { grid-area: 3 / 2; }
