@@ -4,8 +4,9 @@ A calm, full-screen home screen for an Android TV: clock, local weather, a dock 
 actually installed on the TV, and bundled landscape/architecture photography with frosted-glass panels.
 Native Kotlin + Compose for TV, built for a low-end panel (32-bit ARM, ~1 GB RAM, 1280×720, Android TV 11).
 
-It is **an app plus an optional Home-button redirect**, not an OS replacement. The stock Google TV home stays
-installed, enabled and one button-hold away.
+It is an app that is also registered as a Home app. On this TV the owner chose to **disable** (not uninstall)
+the stock *Android TV Home* launcher so TV Home is the real system Home; re-enabling it is one setting away
+(see *Recovery and rollback*).
 
 ## What works (verified on the real TV — see PROGRESS.md for evidence)
 
@@ -17,7 +18,7 @@ installed, enabled and one button-hold away.
 | Backgrounds | 5 bundled CC BY-SA photos (works offline), picker, optional daily rotation, transitions on/off (also off when system animations are off) |
 | Glass | Frosted panels without RenderEffect (API 31+): a 160×90 pre-blurred copy of the photo is drawn under each panel |
 | Remote | D-pad everywhere, visible two-tone focus ring, Back closes overlays and returns focus to the button that opened them, no touch needed |
-| Home button | Accessibility service: Home → TV Home; **hold Home ~1 s → Google TV home**; wake from standby and cold boot land on TV Home |
+| Home button | With the stock launcher disabled, TV Home *is* the system Home. The accessibility service remains as a backup for when the stock launcher is enabled (Home → TV Home, hold → Google TV home) |
 | Lights | Not applicable (no smart lights) |
 
 Measured on the TV (release build): cold start 0.8–1.1 s; idle ~21 MB PSS, 0 % CPU.
@@ -122,11 +123,20 @@ Keep the set small (each 1280×720 JPEG is ~250–350 KB in the APK and ~3.7 MB 
 
 Edit `CITIES` in `Weather.kt` (city-level coordinates only).
 
+## Current Home setup on this TV
+
+The stock launcher `com.google.android.tvlauncher` ("Android TV Home") was disabled for user 0 at the owner's
+request: `adb shell pm disable-user --user 0 com.google.android.tvlauncher`. It is not uninstalled; its data and
+updates are kept. HOME then resolves to `com.mytvhome/.MainActivity` (HOME role holder: `com.mytvhome`).
+
 ## Recovery and rollback
 
-Nothing on the TV's system was disabled, removed or modified. To go fully back to stock:
+To go fully back to stock:
 
-1. **Quick escape:** hold Home ~1 s, or More → *Open Google TV home*.
+0. **Re-enable Google TV home:** Settings → Apps → See all apps → Show system apps → **Android TV Home → Enable**
+   (also reachable from TV Home → More → Android settings), or `adb shell pm enable com.google.android.tvlauncher`.
+   Once enabled it outranks TV Home again for the HOME intent.
+1. **Quick escape (only while the stock launcher is enabled):** hold Home ~1 s, or More → *Open Google TV home*.
 2. **Restore the normal Home button:** Settings → Device Preferences → Accessibility → TV Home – Home button → Off.
 3. **Remove the app:** Settings → Apps → TV Home → Uninstall, or `adb shell pm uninstall com.mytvhome`
    (verified: after uninstall Home opens Google TV home).
@@ -142,8 +152,11 @@ affect it, and TV Home shows a **"Home button is off · Fix"** chip whenever the
 
 ## Limitations
 
-- Default-HOME replacement is not honoured by this firmware; the accessibility service is the workaround and
-  must stay enabled for the Home button to open TV Home.
+- Default-HOME selection alone is not honoured by this firmware (the stock launcher's HOME priority wins), so
+  TV Home only becomes the real Home while the stock launcher is disabled. With it enabled, the accessibility
+  service is the workaround.
+- With the stock launcher disabled, Google TV's own home rows (recommendations, Continue Watching) are gone, and
+  anything that deep-links into it (e.g. a "Home" shortcut inside some apps) opens TV Home instead.
 - After standby the stock launcher is started by the system; TV Home replaces it (no visible flash in the last test,
   ~1 s in an earlier variant).
 - The weather is one city; there is no settings UI for the city yet.

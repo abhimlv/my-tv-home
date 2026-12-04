@@ -48,6 +48,13 @@ Private device details (IP, serials, accounts) live in `private/` and are not co
     memory pressure, exceeding Android's ~500 ms key-claim timeout, so the key also reached the system.
     Fix: onKeyEvent returns immediately and posts the launch; plus a 2 s recovery redirect if the stock home
     still appears after a short press.
+14. Overlay focus bugs (owner): Up in Backgrounds and Down in More landed on invisible home-screen chips.
+    Fixed by making overlays closed focus groups; verified with screenshots. All apps panel widened so no
+    home-screen edge shows.
+15. Owner asked to remove Google TV home. Added a HOME intent filter, then `pm disable-user --user 0
+    com.google.android.tvlauncher` (disable, not uninstall). HOME candidates now: TV Home and
+    tv.settings FallbackHome; HOME role holder com.mytvhome; a system Home press from Settings opened TV Home.
+    Restore page verified: Settings › Apps › Android TV Home shows *Enable*.
 
 ### Not done / limitations
 - Smart lights: owner has none.
