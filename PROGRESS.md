@@ -43,6 +43,11 @@ Private device details (IP, serials, accounts) live in `private/` and are not co
 12. Regression found by the owner: Home from Netflix opened Google TV. Cause: the cold-start measurements
     used `am force-stop`, which killed the accessibility service; Android marked it crashed and disabled it.
     Fixes: service moved to its own process, on-screen "Home button is off · Fix" chip, re-enabled.
+13. Second regression (owner): from Netflix, first Home press showed Google TV. Log: our TV Home start, then
+    0.25 s later the system's own HOME start. Cause: startActivity ran inside onKeyEvent and took ~0.5 s under
+    memory pressure, exceeding Android's ~500 ms key-claim timeout, so the key also reached the system.
+    Fix: onKeyEvent returns immediately and posts the launch; plus a 2 s recovery redirect if the stock home
+    still appears after a short press.
 
 ### Not done / limitations
 - Smart lights: owner has none.

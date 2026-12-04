@@ -6,6 +6,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -27,6 +29,8 @@ import android.view.accessibility.AccessibilityEvent
  * Disable it any time in Settings > Device Preferences > Accessibility.
  */
 class HomeKeyService : AccessibilityService() {
+    private val main = Handler(Looper.getMainLooper())
+    private var tvHomeRequestedAt = 0L
     private var downAt = 0L
     private var longFired = false
     /** Armed when the screen turns off (or at boot): the next stock-home appearance after waking is replaced. */
@@ -63,18 +67,27 @@ class HomeKeyService : AccessibilityService() {
         super.onDestroy()
     }
 
+    /**
+     * Must return fast: Android waits only ~500 ms for an accessibility service to claim a key, then delivers
+     * it to the system anyway (which opens the stock home). So decide here, and do the slow startActivity
+     * on the next main-loop turn.
+     */
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode != KeyEvent.KEYCODE_HOME) return false
         when (event.action) {
             KeyEvent.ACTION_DOWN -> {
                 if (event.repeatCount == 0) { downAt = event.eventTime; longFired = false }
                 else if (!longFired && event.eventTime - downAt >= LONG_PRESS_MS) {
-                    longFired = true; openStockHome()
+                    longFired = true; main.post { openStockHome() }
                 }
             }
             KeyEvent.ACTION_UP -> {
                 if (!longFired) {
-                    if (event.eventTime - downAt >= LONG_PRESS_MS) openStockHome() else openTvHome("key")
+                    if (event.eventTime - downAt >= LONG_PRESS_MS) main.post { openStockHome() }
+                    else {
+                        tvHomeRequestedAt = SystemClock.uptimeMillis()
+                        main.post { openTvHome("key") }
+                    }
                 }
             }
         }
@@ -95,6 +108,7 @@ class HomeKeyService : AccessibilityService() {
     }
 
     private fun openStockHome() {
+        tvHomeRequestedAt = 0L                                       // the user asked for stock home
         try {
             startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .setComponent(ComponentName(STOCK_PKG, "$STOCK_PKG.MainActivity"))
@@ -107,7 +121,15 @@ class HomeKeyService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        if (!armed || event.packageName?.toString() != STOCK_PKG) return
+        if (event.packageName?.toString() != STOCK_PKG) return
+        // Safety net: if the system still opened the stock home right after a short Home press
+        // (e.g. the device was too busy to honour the key claim in time), switch back once.
+        if (tvHomeRequestedAt != 0L && SystemClock.uptimeMillis() - tvHomeRequestedAt < RECOVER_WINDOW_MS) {
+            tvHomeRequestedAt = 0L
+            openTvHome("recover")
+            return
+        }
+        if (!armed) return
         if (!power.isInteractive) return                          // ignore the launcher's own sleep-time start
         if (redirectUntil != 0L && SystemClock.uptimeMillis() > redirectUntil) { armed = false; return }
         armed = false
@@ -120,6 +142,7 @@ class HomeKeyService : AccessibilityService() {
         private const val LONG_PRESS_MS = 800L
         private const val BOOT_WINDOW_MS = 3 * 60_000L
         private const val WAKE_WINDOW_MS = 10_000L
+        private const val RECOVER_WINDOW_MS = 2_000L
         const val STOCK_PKG = "com.google.android.tvlauncher"
     }
 }
