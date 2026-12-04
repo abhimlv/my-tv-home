@@ -33,6 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -58,9 +61,18 @@ private val CardShape = RoundedCornerShape(12.dp)
 
 /** Dims the home screen behind an overlay; Back closes it (focus returns to the opener). */
 @Composable
+@OptIn(ExperimentalComposeUiApi::class)
 private fun Scrim(onClose: () -> Unit, align: Alignment, content: @Composable () -> Unit) {
     BackHandler(onBack = onClose)
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = align) { content() }
+    // A closed focus group: D-pad focus can never leave the overlay for the (hidden) home-screen
+    // buttons behind it. Only Back closes the overlay.
+    Box(
+        Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup(),
+        contentAlignment = align,
+    ) { content() }
 }
 
 @Composable
