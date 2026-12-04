@@ -45,6 +45,7 @@ class HomeState(val prefs: Prefs) {
     var transitions by mutableStateOf(prefs.transitions)
     var rotateDaily by mutableStateOf(prefs.rotateDaily)
     var homeKeyOn by mutableStateOf(false)
+    var stockHomeEnabled by mutableStateOf(true)
 
     val ordered: List<TvApp> get() = Apps.ordered(apps, order)
     val visible: List<TvApp> get() = ordered.filter { it.pkg !in hidden }
@@ -138,6 +139,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (appsDirty) reloadApps()
         state.homeKeyOn = homeKeyServiceOn()
+        state.stockHomeEnabled = runCatching {
+            packageManager.getApplicationInfo(HomeKeyService.STOCK_PKG, android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS).enabled }.getOrDefault(false)
         if (state.rotateDaily && state.bgList.isNotEmpty()) {
             val pick = state.bgList[LocalDate.now().dayOfYear % state.bgList.size]
             if (pick.id != state.bg?.bg?.id) setBackground(pick)

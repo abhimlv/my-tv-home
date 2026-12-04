@@ -107,8 +107,12 @@ class HomeKeyService : AccessibilityService() {
         }
     }
 
+    private fun stockEnabled(): Boolean =
+        runCatching { packageManager.getApplicationInfo(STOCK_PKG, android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS).enabled }.getOrDefault(false)
+
     private fun openStockHome() {
         tvHomeRequestedAt = 0L                                       // the user asked for stock home
+        if (!stockEnabled()) { openTvHome("stock disabled"); return }
         try {
             startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .setComponent(ComponentName(STOCK_PKG, "$STOCK_PKG.MainActivity"))

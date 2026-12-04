@@ -62,13 +62,13 @@ private val CardShape = RoundedCornerShape(12.dp)
 /** Dims the home screen behind an overlay; Back closes it (focus returns to the opener). */
 @Composable
 @OptIn(ExperimentalComposeUiApi::class)
-private fun Scrim(onClose: () -> Unit, align: Alignment, content: @Composable () -> Unit) {
+private fun Scrim(onClose: () -> Unit, align: Alignment, dim: Float = 0.45f, content: @Composable () -> Unit) {
     BackHandler(onBack = onClose)
     // A closed focus group: D-pad focus can never leave the overlay for the (hidden) home-screen
     // buttons behind it. Only Back closes the overlay.
     Box(
         Modifier.fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.45f))
+            .background(Color.Black.copy(alpha = dim))
             .focusProperties { exit = { FocusRequester.Cancel } }
             .focusGroup(),
         contentAlignment = align,
@@ -131,8 +131,9 @@ fun AllApps(state: HomeState, onLaunch: (TvApp) -> Boolean, onClose: () -> Unit)
     val first = remember { FocusRequester() }
     val apps = state.ordered
     LaunchedEffect(Unit) { delay(30); runCatching { first.requestFocus() } }
-    Scrim(onClose, Alignment.Center) {
-        Column(Modifier.padding(horizontal = 48.dp, vertical = 30.dp).fillMaxSize().glass(darken = 0.4f).padding(22.dp)) {
+    // Larger than the dock (48 dp side margins) on every side so no home-screen edge peeks out.
+    Scrim(onClose, Alignment.Center, dim = 0.7f) {
+        Column(Modifier.padding(horizontal = 34.dp, vertical = 18.dp).fillMaxSize().glass(darken = 0.45f).padding(22.dp)) {
             Title("All apps", "${apps.size} apps installed · hidden apps are shown dimmed")
             Spacer(Modifier.height(10.dp))
             LazyVerticalGrid(
@@ -188,7 +189,13 @@ fun MorePanel(
             Title("More")
             Spacer(Modifier.height(14.dp))
             ActionButton("Android settings", first, wide = true) { onClose(); onOpenSettings() }
-            ActionButton("Open Google TV home", wide = true) { onClose(); onOpenStockHome() }
+            if (state.stockHomeEnabled) {
+                ActionButton("Open Google TV home", wide = true) { onClose(); onOpenStockHome() }
+            } else {
+                Text("Google TV home is disabled; TV Home is the Home app. To restore it: Settings › Apps › See all apps › " +
+                    "Show system apps › Android TV Home › Enable.",
+                    color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
+            }
             ActionButton(if (state.homeKeyOn) "Home button opens TV Home: On" else "Home button opens TV Home: Off", wide = true) { onClose(); onOpenAccessibility() }
             if (!state.homeKeyOn) Text("To turn it on: Settings › Device Preferences › Accessibility › TV Home – Home button › Enable",
                 color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))

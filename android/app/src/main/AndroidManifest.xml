@@ -7,6 +7,8 @@
 
     <!-- Package visibility (API 30+): only apps that appear in a TV/phone launcher. -->
     <queries>
+        <!-- the stock launcher, to know whether it is enabled -->
+        <package android:name="com.google.android.tvlauncher" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
@@ -37,6 +39,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+            <!-- HOME candidate. While the stock Google TV launcher is enabled it outranks this
+                 (priority 2 vs 0) and nothing changes; if the owner disables the stock launcher,
+                 TV Home becomes the system's Home app. -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 
