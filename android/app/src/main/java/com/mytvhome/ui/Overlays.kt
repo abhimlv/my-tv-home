@@ -53,6 +53,8 @@ import com.mytvhome.Backgrounds
 import com.mytvhome.Bg
 import com.mytvhome.HomeState
 import com.mytvhome.TvApp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -83,9 +85,7 @@ private fun Title(t: String, sub: String? = null) {
 }
 
 @Composable
-fun BackgroundPicker(
-    state: HomeState, onPick: (Bg) -> Unit, onToggleRotate: () -> Unit, onToggleTransitions: () -> Unit, onClose: () -> Unit,
-) {
+fun BackgroundPicker(state: HomeState, actions: HomeActions, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val first = remember { FocusRequester() }
     val thumbs by produceState<Map<String, ImageBitmap>>(emptyMap(), state.bgList) {
@@ -96,9 +96,10 @@ fun BackgroundPicker(
     Scrim(onClose, Alignment.BottomCenter) {
         Column(Modifier.padding(horizontal = 48.dp, vertical = 30.dp).fillMaxWidth().glass(darken = 0.35f).padding(22.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Title("Backgrounds", "Select a photo to apply it · Back to close") }
-                Chip(if (state.rotateDaily) "Rotate daily: On" else "Rotate daily: Off", selected = state.rotateDaily) { onToggleRotate() }
-                Chip(if (state.transitions) "Transitions: On" else "Transitions: Off", selected = state.transitions) { onToggleTransitions() }
+                Column(Modifier.weight(1f)) { Title("Backgrounds", "Select a photo to apply it · send family photos from More › Phone remote") }
+                Chip(if (state.rotateDaily) "Rotate daily: On" else "Rotate daily: Off", selected = state.rotateDaily) { actions.toggleRotate() }
+                Chip(if (state.transitions) "Transitions: On" else "Transitions: Off", selected = state.transitions) { actions.toggleTransitions() }
+                Chip(if (state.bedtime) "Bedtime dim: On" else "Bedtime dim: Off", selected = state.bedtime) { actions.toggleBedtime() }
             }
             Spacer(Modifier.height(16.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(vertical = 10.dp, horizontal = 4.dp)) {
@@ -106,7 +107,7 @@ fun BackgroundPicker(
                     val current = state.bg?.bg?.id == b.id
                     Column {
                         Surface(
-                            onClick = { onPick(b) },
+                            onClick = { actions.pickBg(b) },
                             modifier = (if (i == 0) Modifier.focusRequester(first) else Modifier).size(200.dp, 112.dp),
                             shape = ClickableSurfaceDefaults.shape(CardShape),
                             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
@@ -178,37 +179,113 @@ fun AppActions(state: HomeState, onClose: () -> Unit) {
 }
 
 @Composable
-fun MorePanel(
-    state: HomeState, onOpenAccessibility: () -> Unit, onOpenSettings: () -> Unit, onOpenStockHome: () -> Unit, onClose: () -> Unit,
-) {
+fun MorePanel(state: HomeState, actions: HomeActions, sleepLeftMin: Int, openPhone: () -> Unit, onClose: () -> Unit) {
     val first = remember { FocusRequester() }
     var showCredits by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(30); runCatching { first.requestFocus() } }
+    val note = TextStyle(color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
     Scrim(onClose, Alignment.CenterEnd) {
-        Column(Modifier.padding(end = 48.dp).width(420.dp).glass(darken = 0.4f).padding(24.dp)) {
+        Column(Modifier.padding(end = 48.dp, top = 18.dp, bottom = 18.dp).width(440.dp).glass(darken = 0.4f)
+            .verticalScroll(rememberScrollState()).padding(24.dp)) {
             Title("More")
             Spacer(Modifier.height(14.dp))
-            ActionButton("Android settings", first, wide = true) { onClose(); onOpenSettings() }
+            if (state.homeKeyOn) {
+                ActionButton("Phone remote & family photos", first, wide = true) { actions.startPairing(); openPhone() }
+                val sleepLabel = if (sleepLeftMin > 0) "Sleep timer: ${state.sleepPreset.takeIf { it > 0 }?.let { "$it min · " } ?: ""}$sleepLeftMin min left"
+                    else "Sleep timer: Off"
+                ActionButton(sleepLabel, wide = true) { actions.cycleSleep() }
+                Text("Press again for 15 › 30 › 60 › 90 min › Off. A warning appears 1 minute before; any button cancels.",
+                    style = note, modifier = Modifier.padding(bottom = 10.dp))
+            } else {
+                Text("Phone remote and the sleep timer need the Home-button service (below).", style = note,
+                    modifier = Modifier.padding(bottom = 10.dp))
+            }
+            ActionButton(if (state.mediaAccess) "Now playing card: On" else "Now playing card: Off — allow access",
+                if (state.homeKeyOn) null else first, wide = true) { onClose(); actions.openNotificationAccess() }
+            if (!state.mediaAccess) Text("Allow TV Home under Notification access. It only uses this to see what is playing; " +
+                "it does not read notifications.", style = note, modifier = Modifier.padding(bottom = 10.dp))
+            ActionButton("Android settings", wide = true) { onClose(); actions.openSettings() }
             if (state.stockHomeEnabled) {
-                ActionButton("Open Google TV home", wide = true) { onClose(); onOpenStockHome() }
+                ActionButton("Open Google TV home", wide = true) { onClose(); actions.openStockHome() }
             } else {
                 Text("Google TV home is disabled; TV Home is the Home app. To restore it: Settings › Apps › See all apps › " +
-                    "Show system apps › Android TV Home › Enable.",
-                    color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
+                    "Show system apps › Android TV Home › Enable.", style = note, modifier = Modifier.padding(bottom = 10.dp))
             }
-            ActionButton(if (state.homeKeyOn) "Home button opens TV Home: On" else "Home button opens TV Home: Off", wide = true) { onClose(); onOpenAccessibility() }
+            ActionButton(if (state.homeKeyOn) "Home-button service: On" else "Home-button service: Off", wide = true) { onClose(); actions.openAccessibility() }
             if (!state.homeKeyOn) Text("To turn it on: Settings › Device Preferences › Accessibility › TV Home – Home button › Enable",
-                color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
+                style = note, modifier = Modifier.padding(bottom = 10.dp))
             ActionButton(if (showCredits) "Hide credits" else "Photo & data credits", wide = true) { showCredits = !showCredits }
             if (showCredits) {
-                Spacer(Modifier.height(8.dp))
-                state.bgList.forEach {
-                    Text("${it.name} — ${it.credit} (Wikimedia Commons)", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
-                }
-                Text("Weather data by Open-Meteo.com (CC BY 4.0)", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 4.dp))
+                val small = TextStyle(color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                state.bgList.filter { !it.user }.forEach { Text("${it.name} — ${it.credit} (Wikimedia Commons)", style = small) }
+                Text("Weather: Open-Meteo.com (CC BY 4.0). Air quality: Open-Meteo / Copernicus Atmosphere Monitoring Service; " +
+                    "AQI is an estimate on India's national scale from PM2.5 and PM10.", style = small, modifier = Modifier.padding(top = 4.dp))
+                Text("QR codes: ZXing (Apache 2.0).", style = small)
             }
         }
+    }
+}
+
+/** Pair a phone: QR code with a single-use link. Polls for the phone to complete pairing. */
+@Composable
+fun PhonePanel(state: HomeState, actions: HomeActions, onClose: () -> Unit) {
+    val first = remember { FocusRequester() }
+    val before = remember { state.phones.map { it.id }.toSet() }
+    LaunchedEffect(Unit) { delay(30); runCatching { first.requestFocus() } }
+    LaunchedEffect(Unit) { while (true) { delay(1500); actions.refreshPhones() } }
+    val justPaired = state.phones.firstOrNull { it.id !in before }
+    val url = state.phoneUrl
+    Scrim(onClose, Alignment.Center, dim = 0.6f) {
+        Row(Modifier.width(820.dp).glass(darken = 0.45f).padding(28.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(250.dp).background(Color.White, RoundedCornerShape(16.dp)).padding(14.dp), contentAlignment = Alignment.Center) {
+                when {
+                    justPaired != null -> Text("✓", color = Color(0xFF2E7D32), fontSize = 120.sp)
+                    url != null -> QrCode(url, Modifier.fillMaxSize())
+                    else -> Text("No network", color = Color.Black, fontSize = 18.sp)
+                }
+            }
+            Column(Modifier.weight(1f).padding(start = 28.dp)) {
+                if (justPaired != null) {
+                    Title("${justPaired.name} is paired", "Open the page on the phone any time — tip: add it to the Home Screen.")
+                } else {
+                    Title("Phone remote & family photos", "Open apps, send photos and messages, set a sleep timer, from any phone on this Wi-Fi.")
+                    Spacer(Modifier.height(14.dp))
+                    val step = TextStyle(color = Color.White, fontSize = 15.sp)
+                    Text("1.  Join the same Wi-Fi as the TV", style = step)
+                    Text("2.  Point the phone camera at the code", style = step)
+                    Text("3.  Tap the link, then Pair", style = step)
+                    url?.let {
+                        Text(it.substringBefore('#'), color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+                    }
+                    Text("The code works once and expires in 10 minutes. Only phones on this network can connect.",
+                        color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                }
+                Spacer(Modifier.height(14.dp))
+                if (state.phones.isNotEmpty()) Text("Paired: " + state.phones.joinToString(", ") { it.name },
+                    color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(12.dp))
+                Row {
+                    ActionButton("Done", first) { onClose() }
+                    if (justPaired != null) ActionButton("Pair another phone") { actions.startPairing(); onClose() }
+                    if (state.phones.isNotEmpty()) ActionButton("Forget all phones") { actions.forgetPhones() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QrCode(text: String, modifier: Modifier) {
+    val matrix = remember(text) {
+        com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0,
+            mapOf(com.google.zxing.EncodeHintType.MARGIN to 0,
+                com.google.zxing.EncodeHintType.ERROR_CORRECTION to com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M))
+    }
+    androidx.compose.foundation.Canvas(modifier) {
+        val n = matrix.width
+        val cell = size.minDimension / n
+        for (y in 0 until n) for (x in 0 until n) if (matrix.get(x, y))
+            drawRect(Color.Black, androidx.compose.ui.geometry.Offset(x * cell, y * cell), androidx.compose.ui.geometry.Size(cell + 0.5f, cell + 0.5f))
     }
 }
 
@@ -225,6 +302,6 @@ private fun ActionButton(label: String, requester: FocusRequester? = null, wide:
             containerColor = Color.White.copy(alpha = 0.12f), focusedContainerColor = Color.White,
             contentColor = Color.White, focusedContentColor = Color(0xFF111418)),
     ) {
-        Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+        Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp))
     }
 }

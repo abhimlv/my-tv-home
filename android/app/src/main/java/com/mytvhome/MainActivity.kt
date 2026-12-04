@@ -5,19 +5,28 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.media.MediaMetadata
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.mytvhome.phone.Pairing
+import com.mytvhome.ui.HomeActions
 import com.mytvhome.ui.HomeScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -25,7 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
-enum class Overlay { None, Backgrounds, AllApps, More, AppActions }
+enum class Overlay { None, Backgrounds, AllApps, More, AppActions, Phone }
 
 /** All UI state lives here; MainActivity is singleTask and handles config changes itself. */
 class HomeState(val prefs: Prefs) {
@@ -35,7 +44,8 @@ class HomeState(val prefs: Prefs) {
     var bgList by mutableStateOf<List<Bg>>(emptyList())
     var bg by mutableStateOf<LoadedBg?>(null)
     var weather by mutableStateOf<WeatherNow?>(null)
-    var weatherAt by mutableStateOf(prefs.weatherAt)
+    var air by mutableStateOf<AirNow?>(null)
+    var weatherAt by mutableLongStateOf(prefs.weatherAt)
     var weatherFailing by mutableStateOf(false)
     var overlay by mutableStateOf(Overlay.None)
     var arranging by mutableStateOf(false)
@@ -44,10 +54,17 @@ class HomeState(val prefs: Prefs) {
     var homeTick by mutableIntStateOf(0)
     var transitions by mutableStateOf(prefs.transitions)
     var rotateDaily by mutableStateOf(prefs.rotateDaily)
+    var bedtime by mutableStateOf(prefs.bedtime)
     var homeKeyOn by mutableStateOf(false)
     var stockHomeEnabled by mutableStateOf(true)
+    var nowPlaying by mutableStateOf<NowPlaying?>(null)
+    var mediaAccess by mutableStateOf(false)
+    var sleepAt by mutableLongStateOf(0L)
+    var sleepPreset by mutableIntStateOf(0)
+    var phoneUrl by mutableStateOf<String?>(null)
+    var phones by mutableStateOf<List<Pairing.Phone>>(emptyList())
 
-    val ordered: List<TvApp> get() = Apps.ordered(apps, order)
+    val ordered: List<TvApp> get() = Apps.ordered(apps, order, { it.pkg }, { it.label })
     val visible: List<TvApp> get() = ordered.filter { it.pkg !in hidden }
 
     fun move(pkg: String, delta: Int) {
@@ -64,12 +81,17 @@ class HomeState(val prefs: Prefs) {
     }
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), HomeActions {
     private lateinit var state: HomeState
     private var appsDirty = true
+    private val handler = Handler(Looper.getMainLooper())
 
     private val pkgReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) { appsDirty = true; if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) reloadApps() }
+    }
+    /** The :homekey process changed shared state (phone sent a photo, sleep timer, pairing). */
+    private val sharedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) { syncShared() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,33 +100,15 @@ class MainActivity : ComponentActivity() {
         state = HomeState(Prefs(this))
         state.transitions = state.transitions && systemAnimationsOn()
         state.homeKeyOn = homeKeyServiceOn()
-        state.weather = state.prefs.weatherJson?.let { runCatching { Weather.parse(CITIES[0].name, it) }.getOrNull() }
+        loadWeatherFromPrefs()
 
         ContextCompat.registerReceiver(this, pkgReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED); addAction(Intent.ACTION_PACKAGE_REMOVED)
             addAction(Intent.ACTION_PACKAGE_CHANGED); addDataScheme("package")
         }, ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(this, sharedReceiver, IntentFilter(Store.ACTION_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
 
-        setContent {
-            HomeScreen(
-                state = state,
-                isHomeTask = { launchedAsHome },
-                onLaunch = { Apps.launch(this, it) },
-                onPickBg = { setBackground(it) },
-                onToggleTransitions = { state.transitions = !state.transitions; state.prefs.transitions = state.transitions },
-                onToggleRotate = { state.rotateDaily = !state.rotateDaily; state.prefs.rotateDaily = state.rotateDaily },
-                onOpenAccessibility = {
-                    val tries = listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
-                        Intent(Settings.ACTION_SETTINGS))
-                    tries.firstOrNull { it.resolveActivity(packageManager) != null }?.let { safeStart(it) }
-                },
-                onOpenSettings = { safeStart(Intent(Settings.ACTION_SETTINGS)) },
-                onOpenStockHome = {
-                    safeStart(Intent(Intent.ACTION_MAIN).setComponent(
-                        ComponentName("com.google.android.tvlauncher", "com.google.android.tvlauncher.MainActivity")))
-                },
-            )
-        }
+        setContent { HomeScreen(state = state, isHomeTask = { launchedAsHome }, actions = this) }
 
         lifecycleScope.launch {
             state.bgList = withContext(Dispatchers.IO) { Backgrounds.list(this@MainActivity) }
@@ -113,10 +117,7 @@ class MainActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                while (true) {
-                    if (System.currentTimeMillis() - state.weatherAt > 30 * 60_000) refreshWeather()
-                    delay(5 * 60_000)
-                }
+                while (true) { refreshWeather(); delay(5 * 60_000) }
             }
         }
         launchedAsHome = isHomeIntent(intent)
@@ -131,8 +132,14 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (isHomeIntent(intent)) launchedAsHome = true
         // Home pressed (or launcher icon) while we are already on top: reset to a calm state.
+        if (state.overlay == Overlay.Phone) stopPairing()
         state.overlay = Overlay.None; state.arranging = false; state.grabbed = null
         state.homeTick++
+    }
+
+    override fun onStart() {
+        super.onStart()
+        startMedia()
     }
 
     override fun onResume() {
@@ -141,51 +148,177 @@ class MainActivity : ComponentActivity() {
         state.homeKeyOn = homeKeyServiceOn()
         state.stockHomeEnabled = runCatching {
             packageManager.getApplicationInfo(HomeKeyService.STOCK_PKG, android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS).enabled }.getOrDefault(false)
-        if (state.rotateDaily && state.bgList.isNotEmpty()) {
-            val pick = state.bgList[LocalDate.now().dayOfYear % state.bgList.size]
-            if (pick.id != state.bg?.bg?.id) setBackground(pick)
-        }
+        state.rotateDaily = state.prefs.rotateDaily
+        syncShared()
     }
 
-    override fun onDestroy() { unregisterReceiver(pkgReceiver); super.onDestroy() }
+    override fun onStop() {
+        stopMedia()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(pkgReceiver); unregisterReceiver(sharedReceiver)
+        super.onDestroy()
+    }
 
     private fun reloadApps() {
         appsDirty = false
         lifecycleScope.launch {
             val t = System.nanoTime()
             state.apps = withContext(Dispatchers.IO) { Apps.discover(this@MainActivity) }
-            Log.i(TAG, "discovered ${state.apps.size} apps in ${(System.nanoTime() - t) / 1_000_000} ms")
+            Log.i(TAG, "discovered ${state.apps.size} dock items in ${(System.nanoTime() - t) / 1_000_000} ms")
         }
     }
 
+    // ---- Backgrounds ----
+
     private fun pickInitialBackground() {
         val list = state.bgList
+        if (list.isEmpty()) return
         val bg = if (state.rotateDaily) list[LocalDate.now().dayOfYear % list.size]
                  else list.firstOrNull { it.id == state.prefs.background } ?: list.first()
         setBackground(bg)
     }
 
+    private var bgGeneration = 0
+
+    /** Loads are async; only the most recent request may apply (an older, slower load must not win). */
     private fun setBackground(bg: Bg) {
         state.prefs.background = bg.id
+        val gen = ++bgGeneration
         lifecycleScope.launch {
-            state.bg = withContext(Dispatchers.IO) { Backgrounds.load(this@MainActivity, bg) }
+            val loaded = withContext(Dispatchers.IO) { runCatching { Backgrounds.load(this@MainActivity, bg) }.getOrNull() }
+            if (loaded != null && gen == bgGeneration) state.bg = loaded
         }
     }
 
+    /** Re-read state the :homekey process may have changed. Cheap: a few small files. */
+    private fun syncShared() {
+        state.sleepAt = Store.sleepAt(this)
+        if (state.sleepAt == 0L) state.sleepPreset = 0
+        state.phones = Pairing.phones(this)
+        lifecycleScope.launch {
+            val request = withContext(Dispatchers.IO) { Store.takeBgRequest(this@MainActivity) }
+            val list = withContext(Dispatchers.IO) { Backgrounds.list(this@MainActivity) }
+            state.bgList = list
+            if (list.isEmpty()) return@launch
+            val currentId = state.bg?.bg?.id
+            when {
+                request != null && list.any { it.id == request } -> {
+                    state.rotateDaily = false; state.prefs.rotateDaily = false
+                    setBackground(list.first { it.id == request })
+                }
+                state.rotateDaily -> {
+                    val pick = list[LocalDate.now().dayOfYear % list.size]
+                    if (pick.id != currentId) setBackground(pick)
+                }
+                state.prefs.background != currentId || list.none { it.id == currentId } ->
+                    if (state.bg != null || currentId == null) pickInitialBackground()
+            }
+        }
+    }
+
+    // ---- Weather ----
+
+    private fun loadWeatherFromPrefs() {
+        state.weather = state.prefs.weatherJson?.let { runCatching { Weather.parse(CITIES[0].name, it) }.getOrNull() }
+        state.air = state.prefs.airJson?.let { runCatching { Weather.parseAir(it) }.getOrNull() }
+        state.weatherAt = state.prefs.weatherAt
+    }
+
     private suspend fun refreshWeather() {
-        val city = CITIES[0]
         try {
-            val raw = withContext(Dispatchers.IO) { Weather.fetchRaw(city) }
-            state.weather = Weather.parse(city.name, raw)
-            state.weatherAt = System.currentTimeMillis()
-            state.prefs.weatherJson = raw; state.prefs.weatherAt = state.weatherAt
+            withContext(Dispatchers.IO) { Weather.refreshIfStale(state.prefs) }
             state.weatherFailing = false
         } catch (e: Exception) {
             Log.w(TAG, "weather refresh failed: ${e.message}")
             state.weatherFailing = true
         }
+        loadWeatherFromPrefs()                                     // also re-evaluates the rain alert window
     }
 
+    // ---- Now playing (needs notification access; see MediaListener) ----
+
+    private val msm by lazy { getSystemService(MediaSessionManager::class.java) }
+    private var controllers: List<MediaController> = emptyList()
+    private val controllerCallback = object : MediaController.Callback() {
+        override fun onPlaybackStateChanged(s: PlaybackState?) = refreshNowPlaying()
+        override fun onMetadataChanged(m: MediaMetadata?) = refreshNowPlaying()
+        override fun onSessionDestroyed() = refreshNowPlaying()
+    }
+    private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { bindControllers(it ?: emptyList()) }
+
+    private fun startMedia() {
+        state.mediaAccess = Media.accessGranted(this)
+        if (!state.mediaAccess) { state.nowPlaying = null; return }
+        runCatching {
+            msm.addOnActiveSessionsChangedListener(sessionsListener, Media.listener(this), handler)
+            bindControllers(msm.getActiveSessions(Media.listener(this)))
+        }.onFailure { Log.w(TAG, "media sessions unavailable: ${it.message}") }
+    }
+
+    private fun stopMedia() {
+        runCatching { msm.removeOnActiveSessionsChangedListener(sessionsListener) }
+        bindControllers(emptyList())
+    }
+
+    private fun bindControllers(list: List<MediaController>) {
+        controllers.forEach { runCatching { it.unregisterCallback(controllerCallback) } }
+        controllers = list
+        list.forEach { it.registerCallback(controllerCallback, handler) }
+        refreshNowPlaying()
+    }
+
+    private fun refreshNowPlaying() {
+        state.nowPlaying = Media.pick(controllers)?.let { runCatching { Media.snapshot(it) }.getOrNull() }
+    }
+
+    private fun currentController() = Media.pick(controllers)
+
+    // ---- HomeActions ----
+
+    override fun launch(app: TvApp) = Apps.launch(this, app.target)
+    override fun pickBg(bg: Bg) {
+        if (state.rotateDaily) { state.rotateDaily = false; state.prefs.rotateDaily = false }
+        setBackground(bg)
+    }
+    override fun toggleTransitions() { state.transitions = !state.transitions; state.prefs.transitions = state.transitions }
+    override fun toggleRotate() { state.rotateDaily = !state.rotateDaily; state.prefs.rotateDaily = state.rotateDaily; if (state.rotateDaily) syncShared() }
+    override fun toggleBedtime() { state.bedtime = !state.bedtime; state.prefs.bedtime = state.bedtime }
+
+    override fun openAccessibility() {
+        listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), Intent(Settings.ACTION_SETTINGS))
+            .firstOrNull { it.resolveActivity(packageManager) != null }?.let { safeStart(it) }
+    }
+    override fun openSettings() = safeStart(Intent(Settings.ACTION_SETTINGS))
+    override fun openStockHome() = safeStart(Intent(Intent.ACTION_MAIN).setComponent(
+        ComponentName("com.google.android.tvlauncher", "com.google.android.tvlauncher.MainActivity")))
+    override fun openNotificationAccess() {
+        listOf(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), Intent(Settings.ACTION_SETTINGS))
+            .firstOrNull { it.resolveActivity(packageManager) != null }?.let { safeStart(it) }
+    }
+
+    override fun cycleSleep() {
+        val presets = listOf(0, 15, 30, 60, 90)
+        val next = presets[(presets.indexOf(state.sleepPreset).coerceAtLeast(0) + 1) % presets.size]
+        state.sleepPreset = next
+        state.sleepAt = if (next == 0) 0L else System.currentTimeMillis() + next * 60_000L     // optimistic
+        Store.send(this, Store.ACTION_SLEEP) { putExtra(Store.EXTRA_MINUTES, next) }
+    }
+
+    override fun mediaPlayPause() { currentController()?.let(Media::playPause) }
+    override fun mediaNext() { currentController()?.transportControls?.skipToNext() }
+    override fun mediaOpen() { currentController()?.let { Media.open(this, it) } }
+
+    override fun startPairing() {
+        val ip = Pairing.localIp()
+        state.phoneUrl = ip?.let { "http://$it:${Pairing.PORT}/#p=${Pairing.newCode(this)}" }
+        state.phones = Pairing.phones(this)
+    }
+    override fun stopPairing() { Pairing.clearCode(this); state.phoneUrl = null }
+    override fun forgetPhones() { Pairing.forgetAll(this); state.phones = emptyList(); startPairing() }
+    override fun refreshPhones() { state.phones = Pairing.phones(this) }
 
     private fun systemAnimationsOn(): Boolean =
         Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f

@@ -11,14 +11,30 @@ import android.graphics.drawable.Drawable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 
-/** One launchable app as discovered on this device (never a guessed ID). */
+/**
+ * Something the dock can open: an installed app or a TV input. [key] is the package name for apps and
+ * `input:<id>` for inputs; it is what order/hidden preferences store.
+ */
+data class Launchable(
+    val key: String,
+    val label: String,
+    val ri: ResolveInfo? = null,
+    val input: Inputs.TvInput? = null,
+) {
+    val component: ComponentName? get() = ri?.activityInfo?.let { ComponentName(it.packageName, it.name) }
+}
+
+/** A launchable with its banner rendered for the TV UI. */
 data class TvApp(
     val pkg: String,
-    val component: ComponentName,
     val label: String,
     val banner: ImageBitmap,
     val isBanner: Boolean,
-)
+    val target: Launchable,
+) {
+    val isInput get() = target.input != null
+    val dim get() = target.input?.connected == false
+}
 
 /** Streaming apps first by default; the user can reorder or hide anything afterwards. */
 private val DEFAULT_ORDER = listOf(
@@ -38,28 +54,39 @@ val DEFAULT_HIDDEN = setOf(
     "com.airoha.ble.ota",
 )
 
-object Apps {
-    private const val BANNER_W = 240
-    private const val BANNER_H = 135
+/** New inputs are placed after this many dock items, so they are visible without scrolling. */
+private const val INPUTS_AT = 4
 
-    fun discover(ctx: Context): List<TvApp> {
+object Apps {
+    const val BANNER_W = 240
+    const val BANNER_H = 135
+    const val INPUT_PREFIX = "input:"
+
+    /** Apps + inputs without drawing anything (cheap; also used by the phone server). */
+    fun launchables(ctx: Context): List<Launchable> {
         val pm = ctx.packageManager
         val seen = LinkedHashMap<String, ResolveInfo>()
-        fun add(category: String) {
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(category)
-            for (ri in pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)) {
-                val p = ri.activityInfo.packageName
-                if (p != ctx.packageName && p !in seen) seen[p] = ri
-            }
+        for (ri in pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER), PackageManager.MATCH_ALL)) {
+            val p = ri.activityInfo.packageName
+            if (p != ctx.packageName && p !in seen) seen[p] = ri
         }
-        add(Intent.CATEGORY_LEANBACK_LAUNCHER)   // TV-native entries take priority
-        return seen.values.map { ri ->
-            val ai = ri.activityInfo
-            val banner: Drawable? = ai.loadBanner(pm) ?: ai.applicationInfo.loadBanner(pm)
-            val bmp = render(banner ?: ai.loadIcon(pm), banner != null)
-            TvApp(ai.packageName, ComponentName(ai.packageName, ai.name),
-                ri.loadLabel(pm).toString(), bmp.asImageBitmap(), banner != null)
-        }
+        val apps = seen.values.map { Launchable(it.activityInfo.packageName, it.loadLabel(pm).toString(), ri = it) }
+        val inputs = Inputs.list(ctx).map { Launchable(INPUT_PREFIX + it.id, it.label, input = it) }
+        return apps + inputs
+    }
+
+    fun discover(ctx: Context): List<TvApp> = launchables(ctx).map { l ->
+        val (bmp, isBanner) = bannerBitmap(ctx, l)
+        TvApp(l.key, l.label, bmp.asImageBitmap(), isBanner, l)
+    }
+
+    /** 240x135 banner: the app's TV banner, its icon on a tile, or a drawn input tile. */
+    fun bannerBitmap(ctx: Context, l: Launchable): Pair<Bitmap, Boolean> {
+        l.input?.let { return Inputs.banner(it.label, it.type, BANNER_W, BANNER_H) to true }
+        val pm = ctx.packageManager
+        val ai = l.ri!!.activityInfo
+        val banner: Drawable? = ai.loadBanner(pm) ?: ai.applicationInfo.loadBanner(pm)
+        return render(banner ?: ai.loadIcon(pm), banner != null) to (banner != null)
     }
 
     private fun render(d: Drawable, isBanner: Boolean): Bitmap {
@@ -76,25 +103,31 @@ object Apps {
         return b
     }
 
-    /** Apply the saved order; unknown/new apps go after known streaming apps. */
-    fun ordered(apps: List<TvApp>, saved: List<String>): List<TvApp> {
-        val byPkg = apps.associateBy { it.pkg }
-        val out = ArrayList<TvApp>()
-        for (p in saved) byPkg[p]?.let { if (it !in out) out += it }
-        for (p in DEFAULT_ORDER) byPkg[p]?.let { if (it !in out) out += it }
-        apps.sortedBy { it.label.lowercase() }.forEach { if (it !in out) out += it }
+    /** Saved order first, then default streaming apps, then the rest by name. New inputs go near the front. */
+    fun <T> ordered(items: List<T>, saved: List<String>, key: (T) -> String, label: (T) -> String): List<T> {
+        val byKey = items.associateBy(key)
+        val out = ArrayList<T>()
+        for (p in saved) byKey[p]?.let { if (it !in out) out += it }
+        for (p in DEFAULT_ORDER) byKey[p]?.let { if (it !in out) out += it }
+        val newInputs = items.filter { key(it).startsWith(INPUT_PREFIX) && it !in out }.sortedBy(label)
+        items.sortedBy { label(it).lowercase() }.forEach { if (it !in out && it !in newInputs) out += it }
+        out.addAll(INPUTS_AT.coerceAtMost(out.size), newInputs)
         return out
     }
 
-    fun launch(ctx: Context, app: TvApp): Boolean = try {
-        ctx.startActivity(Intent(Intent.ACTION_MAIN)
-            .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-            .setComponent(app.component)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
-        true
-    } catch (e: Exception) {
-        val fallback = ctx.packageManager.getLeanbackLaunchIntentForPackage(app.pkg)
-            ?: ctx.packageManager.getLaunchIntentForPackage(app.pkg)
-        if (fallback != null) { ctx.startActivity(fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true } else false
+    fun launch(ctx: Context, l: Launchable): Boolean {
+        l.input?.let { return Inputs.launch(ctx, it.id) }
+        val pkg = l.key
+        return try {
+            ctx.startActivity(Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+                .setComponent(l.component)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
+            true
+        } catch (e: Exception) {
+            val fallback = ctx.packageManager.getLeanbackLaunchIntentForPackage(pkg)
+                ?: ctx.packageManager.getLaunchIntentForPackage(pkg)
+            if (fallback != null) { ctx.startActivity(fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true } else false
+        }
     }
 }

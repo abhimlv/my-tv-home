@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 /** The pre-blurred copy of the current background and the root size it is stretched to. */
-class GlassSource(val blurred: ImageBitmap?, val rootSize: IntSize)
+class GlassSource(val blurred: ImageBitmap?, val rootSize: IntSize, val dim: Float = 0f)
 
 val LocalGlass = compositionLocalOf { GlassSource(null, IntSize.Zero) }
 
@@ -53,7 +53,7 @@ fun Modifier.glass(
                     dstSize = src.rootSize,
                     filterQuality = FilterQuality.Low,
                 )
-                drawRect(Color.Black.copy(alpha = darken))
+                drawRect(Color.Black.copy(alpha = (darken + src.dim).coerceAtMost(0.9f)))
             } else {
                 drawRect(Color(0xCC1C232B))           // lightweight fallback
             }

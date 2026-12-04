@@ -13,38 +13,55 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import androidx.core.content.ContextCompat
+import com.mytvhome.phone.PhoneServer
+import com.mytvhome.phone.TvControl
 
 /**
- * Home-button redirect for firmware where the stock launcher cannot be replaced as default HOME.
+ * TV Home's always-running helper (its own `:homekey` process, so the home screen being reclaimed for memory
+ * never takes it down).
  *
- * What it does, and nothing else:
+ * Home button:
  *  - Short press of the remote's Home key  -> open TV Home.
- *  - Long press (hold ~0.8 s) of Home      -> open the stock Google TV home (escape hatch).
- *  - Right after a full restart or waking from standby, if the stock Google TV home is what comes
- *    to the front, switch to TV Home instead. (On standby the stock launcher deliberately starts
- *    itself, so without this the TV always wakes onto Google TV home.) If the TV wakes onto an
- *    HDMI input, live TV or any other app, it is left alone.
- * It never reads screen content (canRetrieveWindowContent=false): it only sees the Home key and the
- * package name of the app whose window comes to the front. Every other key passes straight through.
- * Disable it any time in Settings > Device Preferences > Accessibility.
+ *  - Long press (hold ~0.8 s) of Home      -> open the stock Google TV home if it is enabled.
+ *  - After a restart or waking from standby, if the stock Google TV home comes to the front, switch to TV Home.
+ * Extras that need to work while another app is on screen:
+ *  - Sleep timer (puts the TV in standby; 60 s warning card; any button cancels).
+ *  - The family phone server (LAN only, paired phones) and its on-screen message cards.
+ *
+ * It never reads screen content (canRetrieveWindowContent=false): it only sees remote key presses and the
+ * package name of the app whose window comes to the front. Keys pass straight through except Home, and a
+ * key pressed to dismiss a TV Home card.
  */
-class HomeKeyService : AccessibilityService() {
+class HomeKeyService : AccessibilityService(), TvControl {
     private val main = Handler(Looper.getMainLooper())
     private var tvHomeRequestedAt = 0L
     private var downAt = 0L
     private var longFired = false
+    /** A key whose DOWN dismissed a card: swallow its UP too. */
+    private var swallowUp = -1
     /** Armed when the screen turns off (or at boot): the next stock-home appearance after waking is replaced. */
     private var armed = false
     /** Once awake, stop watching after this uptime. 0 = no deadline yet (still asleep). */
     private var redirectUntil = 0L
     private val power by lazy { getSystemService(PowerManager::class.java) }
+    private val overlay by lazy { TvOverlay(this) }
+    private val sleep by lazy { SleepTimer(this, overlay) }
+    private val server by lazy { PhoneServer(this, this) }
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_SCREEN_OFF -> { armed = true; redirectUntil = 0L }
+                Intent.ACTION_SCREEN_OFF -> { armed = true; redirectUntil = 0L; sleep.clear(); overlay.hide() }
                 Intent.ACTION_SCREEN_ON -> if (armed) redirectUntil = SystemClock.uptimeMillis() + WAKE_WINDOW_MS
             }
+        }
+    }
+
+    /** Requests from TV Home's UI process (same app only). */
+    private val appReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (i.action == Store.ACTION_SLEEP) sleep.set(i.getIntExtra(Store.EXTRA_MINUTES, 0))
         }
     }
 
@@ -54,6 +71,9 @@ class HomeKeyService : AccessibilityService() {
         registerReceiver(screenReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON)
         })
+        ContextCompat.registerReceiver(this, appReceiver, IntentFilter(Store.ACTION_SLEEP), ContextCompat.RECEIVER_NOT_EXPORTED)
+        sleep.restore()
+        server.start()
         // After a cold boot the system shows its own HOME first; switch to ours once.
         if (SystemClock.elapsedRealtime() < BOOT_WINDOW_MS) {
             openTvHome("boot")
@@ -64,15 +84,26 @@ class HomeKeyService : AccessibilityService() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(screenReceiver) }
+        runCatching { unregisterReceiver(appReceiver) }
+        server.stop()
+        overlay.hide()
         super.onDestroy()
     }
 
     /**
      * Must return fast: Android waits only ~500 ms for an accessibility service to claim a key, then delivers
-     * it to the system anyway (which opens the stock home). So decide here, and do the slow startActivity
-     * on the next main-loop turn.
+     * it to the system anyway. So decide here, and do slow work (startActivity) on the next main-loop turn.
      */
     override fun onKeyEvent(event: KeyEvent): Boolean {
+        val down = event.action == KeyEvent.ACTION_DOWN
+        if (!down && event.keyCode == swallowUp) { swallowUp = -1; return true }
+        if (sleep.warning) {                                         // any button keeps the TV on
+            if (down && event.repeatCount == 0) { swallowUp = event.keyCode; main.post { sleep.cancelByUser() } }
+            return true
+        }
+        if (overlay.kind == TvOverlay.Kind.Message && down && event.keyCode in DISMISS_KEYS) {
+            swallowUp = event.keyCode; overlay.hide(); return true
+        }
         if (event.keyCode != KeyEvent.KEYCODE_HOME) return false
         when (event.action) {
             KeyEvent.ACTION_DOWN -> {
@@ -141,12 +172,36 @@ class HomeKeyService : AccessibilityService() {
     }
     override fun onInterrupt() {}
 
+    /** Standby, the same way the system's "lock screen" accessibility action does it. */
+    fun goToSleep() {
+        val ok = performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+        Log.i(TAG, "sleep timer: standby requested (accepted=$ok)")
+    }
+
+    // ---- TvControl (phone requests; called on server threads) ----
+    override fun goHome() { main.post { openTvHome("phone") } }
+    override fun back() { performGlobalAction(GLOBAL_ACTION_BACK) }
+    override fun setSleep(minutes: Int) { main.post { sleep.set(minutes) } }
+    override fun sleepAt(): Long = sleep.at
+    override fun showMessage(from: String, text: String) {
+        overlay.show(TvOverlay.Kind.Message, "Message from $from", text, 15_000)
+    }
+    override fun showPhoto(id: String) {
+        main.post {
+            runCatching {
+                startActivity(Intent(this, PhotoActivity::class.java).putExtra(PhotoActivity.EXTRA_ID, id)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            }.onFailure { Log.w(TAG, "cannot show photo", it) }
+        }
+    }
+
     companion object {
         private const val TAG = "TvHomeKey"
         private const val LONG_PRESS_MS = 800L
         private const val BOOT_WINDOW_MS = 3 * 60_000L
         private const val WAKE_WINDOW_MS = 10_000L
         private const val RECOVER_WINDOW_MS = 2_000L
+        private val DISMISS_KEYS = setOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)
         const val STOCK_PKG = "com.google.android.tvlauncher"
     }
 }

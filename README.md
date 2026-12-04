@@ -19,6 +19,13 @@ the stock *Android TV Home* launcher so TV Home is the real system Home; re-enab
 | Glass | Frosted panels without RenderEffect (API 31+): a 160×90 pre-blurred copy of the photo is drawn under each panel |
 | Remote | D-pad everywhere, visible two-tone focus ring, Back closes overlays and returns focus to the button that opened them, no touch needed |
 | Home button | With the stock launcher disabled, TV Home *is* the system Home. The accessibility service remains as a backup for when the stock launcher is enabled (Home → TV Home, hold → Google TV home) |
+| HDMI inputs | HDMI ports appear as dock tiles (names from the TV's input settings, HDMI-CEC device names when present); opens the TV's own input app |
+| Screensaver | *TV Home* screensaver: slideshow of backgrounds + family photos, drifting clock, weather, AQI, rain alert; dimmed at bedtime |
+| Weather extras | Sunrise/sunset, rain alert (≥ 50 % within 6 h), air quality on India's AQI scale (estimate from modelled 24-h PM2.5/PM10) |
+| Now playing | Card under the clock with play/pause/next/open, for apps that keep a media session in the background (needs Notification access; notifications are never read) |
+| Sleep timer | More › Sleep timer (15/30/60/90 min) or from the phone; warning card 1 min before over any app; any button cancels; standby via the accessibility "lock screen" action |
+| Bedtime | 22:00–06:00 the home screen and screensaver are dimmed (Backgrounds › Bedtime dim) |
+| Phone remote | LAN-only web page served by the TV: open apps/inputs, Back/Home, volume, play/pause, sleep timer, messages on the TV, family photos (show now / set as background / delete). Paired by QR code |
 | Lights | Not applicable (no smart lights) |
 
 Measured on the TV (release build): cold start 0.8–1.1 s; idle ~21 MB PSS, 0 % CPU.
@@ -129,6 +136,19 @@ The stock launcher `com.google.android.tvlauncher` ("Android TV Home") was disab
 request: `adb shell pm disable-user --user 0 com.google.android.tvlauncher`. It is not uninstalled; its data and
 updates are kept. HOME then resolves to `com.mytvhome/.MainActivity` (HOME role holder: `com.mytvhome`).
 
+## Phone remote (security notes)
+
+- TV Home › More › *Phone remote & family photos* shows a QR code: `http://<TV-IP>:8642/#p=<code>`. The code is
+  single-use, expires in 10 min, and is in the URL fragment (not sent with the page request).
+- Pairing returns a random per-phone token; the TV stores only its SHA-256. *Forget all phones* revokes all.
+- The server runs in the `:homekey` process, answers home-network addresses only, requires the Host header to
+  be an IP (DNS-rebinding guard), a custom `X-TVHome` header on every API call (cross-site requests can't send it
+  without a CORS pre-flight, which is never granted), and a strict CSP on the page. Bodies are size-limited.
+- It is plain HTTP on the LAN (no TLS): someone already on your Wi-Fi could observe traffic. Do not port-forward 8642.
+- Typing into other apps and D-pad control are not offered: they need far broader accessibility rights. Google's
+  *Google TV* phone app already does both with this TV.
+- Photos are re-encoded on the TV to 1280×720 (no EXIF/location), max 30, stored only in the app's private storage.
+
 ## Recovery and rollback
 
 To go fully back to stock:
@@ -140,6 +160,9 @@ To go fully back to stock:
 2. **Restore the normal Home button:** Settings → Device Preferences → Accessibility → TV Home – Home button → Off.
 3. **Remove the app:** Settings → Apps → TV Home → Uninstall, or `adb shell pm uninstall com.mytvhome`
    (verified: after uninstall Home opens Google TV home).
+- **Screensaver:** Settings › Device Preferences › Screen saver › choose *Backdrop* again (it was
+  `com.google.android.backdrop/.Backdrop`).
+- **Notification access:** Settings › Apps › Special app access › Notification access › TV Home › Off.
 4. The *Default home app* setting was tested and put back to **Android TV Home**; if you ever change it, it is at
    `adb shell am start -a android.settings.HOME_SETTINGS`.
 

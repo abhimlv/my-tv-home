@@ -55,6 +55,16 @@ Private device details (IP, serials, accounts) live in `private/` and are not co
     com.google.android.tvlauncher` (disable, not uninstall). HOME candidates now: TV Home and
     tv.settings FallbackHome; HOME role holder com.mytvhome; a system Home press from Settings opened TV Home.
     Restore page verified: Settings › Apps › Android TV Home shows *Enable*.
+16. v0.2 features (owner approved all): HDMI tiles, screensaver, weather extras (sunrise/sunset, rain alert,
+    India AQI estimate), Now playing card, sleep timer, bedtime dim, LAN phone remote with QR pairing, family photos.
+    Verified on the TV: HDMI 1 tile opened `tvcenter` on HW5 and Home returned; weather card shows AQI 86
+    Satisfactory and sunrise/sunset; QR decoded from a screenshot; pairing OK; wrong code / missing header /
+    hostname Host / no token / code reuse all refused (403/403/403/401/403); message card over TV Home; portrait
+    photo shown with blurred fill; phone "use as background" applied (after fixing a background-load race);
+    volume up/down changed STREAM_MUSIC 37→38→37; notification access granted via Settings; sleep timer 1-min
+    test showed the warning card and "Sleep in 1 min" chip, then the TV went to standby (ADB dropped).
+    Not verified: Now playing card content (YouTube and YouTube Music on this TV release their media session when
+    left, so nothing was playing in the background to show).
 
 ### Not done / limitations
 - Smart lights: owner has none.

@@ -9,6 +9,10 @@
     <queries>
         <!-- the stock launcher, to know whether it is enabled -->
         <package android:name="com.google.android.tvlauncher" />
+        <!-- TV input services (HDMI etc.), to show their names -->
+        <intent>
+            <action android:name="android.media.tv.TvInputService" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
@@ -62,5 +66,39 @@
             </intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/home_key_service" />
         </service>
+
+        <!-- Only unlocks the media-session API for the Now playing card; ignores all notifications. -->
+        <service
+            android:name=".MediaListener"
+            android:process=":homekey"
+            android:label="@string/media_label"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Screensaver (Settings > Device Preferences > Screen saver) -->
+        <service
+            android:name=".TvDream"
+            android:exported="true"
+            android:label="@string/dream_label"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+
+        <!-- Photo sent from a phone; own task so Back returns to what was playing. -->
+        <activity
+            android:name=".PhotoActivity"
+            android:exported="false"
+            android:taskAffinity="com.mytvhome.photo"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape"
+            android:theme="@style/Theme.Home" />
     </application>
 </manifest>
